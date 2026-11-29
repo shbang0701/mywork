@@ -262,6 +262,59 @@ Assert-WtTest '고치는 칸: 다 지우면 줄이 없다' ($back -is [array] -a
 $text = ConvertFrom-WtWorkplanEdit (ConvertTo-WtWorkplanEdit $base '첫 줄') "첫 줄`r`n둘째"
 Assert-WtTest '고치는 칸: 글 칸의 줄바꿈도 LF 하나다' ($text -ceq "첫 줄`n둘째")
 
+function New-WtTestWorkplan([string]$Date = '2026-12-04') { $p = New-WtWorkplan -At $at; $p.date = $Date; (Add-WtWorkplanStep $p).Plan }
+function Get-WtTestWorkplanField($Plan, [string]$Field) { @(Find-WtWorkplanIssues $Plan -Today $today | Where-Object Field -ceq $Field) }
+$got = @(foreach ($command in 'cp -a /etc/sysctl.conf{,.20261204}', 'ls {20261204_a,20261204_b}', 'echo $20261204', 'x {20261204}') {
+    $plan = New-WtTestWorkplan
+    $plan.steps[0].lines = @([pscustomobject]@{ text = $command })
+    $result = Convert-WtWorkplanIssue $plan (Find-WtWorkplanIssues $plan -Today $today)
+    '{0}|{1}' -f $result.Changed, ((Split-WtWorkplanText $result.Plan.steps[0].lines[0].text $result.Plan).Text -join '')
+})
+Assert-WtTest '모두 작업 일자로: 셸 중괄호 속 날짜는 바꿔도 같은 명령, $와 겹친 중괄호에 붙은 날짜는 그대로' (
+    ($got -join "`n") -ceq ('1|cp -a /etc/sysctl.conf{,.20261204}', '2|ls {20261204_a,20261204_b}', '0|echo $20261204', '0|x {20261204}' -join "`n")) ($got -join ' / ')
+$plan = New-WtTestWorkplan '2026-12-24'
+$plan.fields.target = 'ip 10.0.0.12/24 (목)'
+Assert-WtTest '날짜가 아님: IP 대역 뒤의 요일 괄호' (-not (Get-WtTestWorkplanField $plan 'target').Count)
+$plan = New-WtTestWorkplan
+$plan.fields.target = '25년 12월 4일 (목) | 26년 12월 4일 (금)'
+$plan.fields.reason = '13/4 (목) | 2025년2월29일 (월) | 2월 29일 (화) | 2/29 (화)'
+Assert-WtTest '날짜: 두 자리 해를 읽고, 없는 날짜와 평년 2월 29일은 요일까지 건너뛴다' (
+    ((Get-WtTestWorkplanField $plan 'target').Check -join ',') -ceq '글로 적은 작업 일자,다른 날짜' -and -not (Get-WtTestWorkplanField $plan 'reason').Count)
+$edit = ConvertTo-WtWorkplanEdit $plan -Text '{2단계} {없는 단계}'
+$plan.fields.prepare = ConvertFrom-WtWorkplanEdit $edit $edit.Text
+$plan = (Add-WtWorkplanStep $plan).Plan
+Assert-WtTest '단계 참조: 글로 남은 {2단계}는 나중에 단계가 생겨도 오류다' (((Get-WtTestWorkplanField $plan 'prepare').Check -join ',') -ceq '단계 참조')
+$plan.fields.prepare = '{1단계 확인 {1단계, 2단계}'
+Assert-WtTest '글로 적은 단계 번호: 닫지 않았거나 묶은 중괄호 안도 센다' (((Get-WtTestWorkplanField $plan 'prepare').Match -join ',') -ceq '1단계,1단계,2단계')
+$copy = Copy-WtWorkplan (New-WtTestWorkplan '2026-11-04') -At $at
+$copy.date = '2026-12-04'
+$copy.fields.prepare = 'tar SRV-01.2026-11-04.tgz app.log.2026-11-04.1 fw 10.2026.11.4'
+Assert-WtTest '지난 계획서 날짜: 점 옆에 붙은 붙임표 날짜는 찾고 점 판 번호는 뺀다' (
+    @(Get-WtTestWorkplanField $copy 'prepare' | Where-Object Check -ceq '지난 계획서 날짜').Count -eq 2)
+$edit = ConvertTo-WtWorkplanEdit $plan -Lines @([pscustomobject]@{ text = ''; extra = '보존' })
+$back = ConvertFrom-WtWorkplanEdit $edit $edit.Text
+$edit = ConvertTo-WtWorkplanEdit $plan -Lines @([pscustomobject]@{ extra = '앞' }, [pscustomobject]@{ text = '뒤' })
+$gap = ConvertFrom-WtWorkplanEdit $edit $edit.Text
+Assert-WtTest '고치는 칸: 빈 줄과 글 칸이 없는 줄을 그대로 닫으면 모르는 칸이 남는다' (
+    @($back).Count -eq 1 -and $back[0].extra -ceq '보존' -and $gap.Count -eq 2 -and $gap[0].extra -ceq '앞')
+$plan.fields.prepare = '   2026.12.4 /  1단계'
+$stale = @(Find-WtWorkplanIssues $plan -Today $today)
+$plan.fields.prepare = '10.2026.12.4 / 21단계'
+Assert-WtTest '모두 바꾸기: 앞 글자가 바뀌어 다른 값이 된 자리는 건너뛴다' ((Convert-WtWorkplanIssue $plan $stale).Plan.fields.prepare -ceq '10.2026.12.4 / 21단계')
+$plan.title = '{작업일}'
+Assert-WtTest '제목에는 자리표가 없다: 중괄호 글도 보통 글로 본다' (
+    @(Find-WtWorkplanIssues $plan -Today $today -BadChars '작' | Where-Object Field -ceq 'title').Count -eq 1)
+$culture = [Globalization.CultureInfo]::CurrentCulture
+try {
+    $seen = foreach ($name in 'ko-KR', 'th-TH', 'ar-SA', 'tr-TR') {
+        [Globalization.CultureInfo]::CurrentCulture = [Globalization.CultureInfo]::new($name)
+        $one = New-WtTestWorkplan
+        $one.fields.target = '2026-12-04 (목) 12월 3일'
+        '{0}/{1}/{2}' -f ((Split-WtWorkplanText '{작업일} {작업월일} {작업년}' $one).Text -join ''), ((Get-WtTestWorkplanField $one 'target').Check -join ','), (Get-WtWorkplanFileName $one @()).Name
+    }
+} finally { [Globalization.CultureInfo]::CurrentCulture = $culture }
+Assert-WtTest '문화권이 달라도 날짜와 파일 이름이 같다' (@($seen | Select-Object -Unique).Count -eq 1 -and $seen[0].StartsWith('2026-12-04 12월 4일 2026/')) ($seen -join ' | ')
+
 # ---- 저장소를 읽고 다시 저장 -------------------------------------------------------------------
 
 $test = New-WtTestData 'workplan'
@@ -273,6 +326,19 @@ function Set-WtTestWorkplanFile([string]$Text) {
 }
 function Get-WtTestWorkplanFile { Wait-WtTestWrites; [IO.File]::ReadAllText($storePath) }
 try {
+$data = Get-WtWorkplanStore
+$handle = Save-WtWorkplan $data.Store $new -At $later
+Assert-WtTest '첫 실행: 파일이 없어도 저장하고 저장 시각을 남긴다' (
+    $data.Store.State -ceq 'missing' -and $handle.Items.Count -eq 1 -and $handle.Items[0].updated -ceq $later -and $handle.Items[0].created -ceq $at)
+$twice = (Get-WtTestWorkplanFile) | ConvertFrom-Json -Depth 20 -DateKind String
+$twice.items += [pscustomobject]@{ id = $new.id; deleted = '2026-11-27T09:00:00+09:00' }
+Set-WtTestWorkplanFile (ConvertTo-Json -InputObject $twice -Depth 20)
+$data = Get-WtWorkplanStore
+$plan = Copy-WtItem $data.Entries[0].Item
+$plan.title = '겹친 첫 항목'
+$handle = Save-WtWorkplan $data.Store $plan -At $later
+Assert-WtTest 'id가 겹치면 첫 항목을 저장하고 뒤 항목은 그대로 둔다' (
+    $data.Entries[0].State -ceq 'ok' -and $handle.Items[0].title -ceq '겹친 첫 항목' -and $handle.Items.Count -eq 2 -and $handle.Items[1].deleted)
 Set-WtTestWorkplanFile $baseJson
 $data = Get-WtWorkplanStore
 Assert-WtTest '저장소 판 1: 정상 항목과 지운 표시를 순서대로 읽는다' (

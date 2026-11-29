@@ -47,28 +47,30 @@ $script:checkNames = @('작업 일자', '요일', '글로 적은 작업 일자',
     '단계 참조', '글로 적은 단계 번호', '빈칸', '쓰지 않는 기호')
 $script:allowable = @('글로 적은 작업 일자', '지난 계획서 날짜', '다른 날짜', '글로 적은 단계 번호', '쓰지 않는 기호')
 
-# 자리표 앞의 달러와 겹친 중괄호를 보존한다. 여러 확인에서 쓰는 무늬는 불러올 때 한 번 만든다.
+# 자리표로 보지 않는 것: 바로 앞이 $인 것, 양쪽이 함께 겹친 {{ }}. 셸의 {a,b} 안에서는 자리표로 본다.
+# 여러 확인에서 쓰는 무늬는 불러올 때 한 번 만든다.
 $script:stepId = [regex]::new('\A[a-z0-9]{4,12}\z')
-$token = '(?<![${])\{(?:(?<dateToken>작업일8?|작업년|작업월일|요일)|단계:(?<stepId>[a-z0-9]{4,12})|(?<site>현장))\}(?!\})'
-$draft = '(?<![${])\{(?:(?<draftNumber>[0-9]+)단계|없는 단계:(?<draftId>[a-z0-9]{4,12}))\}(?!\})'
+$brace = '(?<!\$)(?!(?<=\{)\{[^{}]*\}\})\{'
+$token = "${brace}(?:(?<dateToken>작업일8?|작업년|작업월일|요일)|단계:(?<stepId>[a-z0-9]{4,12})|(?<site>현장))\}"
+$draft = "${brace}(?:(?<draftNumber>[0-9]+)단계|없는 단계:(?<draftId>[a-z0-9]{4,12}))\}"
 $blank = '(?<blank>\[[^\S\r\n]+\])'
 $weekday = ' ?(?<weekdaySuffix>\((?<weekday>[일월화수목금토])(?:요일)?\))'
 $gap = '[^\S\r\n]*'
 $literal = @(
     '(?<compact>(?<!\p{Nd})(?!(?<=[a-fA-F])[0-9]{8}[a-fA-F])(?<year>20[0-9]{2})(?<month>[0-9]{2})(?<day>[0-9]{2})(?!\p{Nd}))'
-    '(?<separated>(?<!\p{Nd})(?<!\p{Nd}\.)(?<year>20[0-9]{2})(?<separator>[-./])(?<month>[0-9]{1,2})\k<separator>(?<day>[0-9]{1,2})(?!\p{Nd})(?!\.\p{Nd}))'
-    "(?<koreanYear>(?<!\p{Nd})(?<year>[0-9]{4})년$gap(?<month>[0-9]{1,2})월$gap(?<day>[0-9]{1,2})일)"
+    '(?<separated>(?<!\p{Nd})(?:(?<year>20[0-9]{2})(?<separator>[-/])(?<month>[0-9]{1,2})\k<separator>(?<day>[0-9]{1,2})(?!\p{Nd})|(?<!\p{Nd}\.)(?<year>20[0-9]{2})\.(?<month>[0-9]{1,2})\.(?<day>[0-9]{1,2})(?!\p{Nd})(?!\.\p{Nd})))'
+    "(?<koreanYear>(?<!\p{Nd})(?<year>[0-9]{4}|[0-9]{2})년$gap(?<month>[0-9]{1,2})월$gap(?<day>[0-9]{1,2})일)"
     "(?<koreanMonth>(?<!\p{Nd})(?<month>[0-9]{1,2})월$gap(?<day>[0-9]{1,2})일)"
-    "(?<shortSlash>(?<![\p{Nd}/])(?<month>[0-9]{1,2})/(?<day>[0-9]{1,2})(?=$weekday))"
+    "(?<shortSlash>(?<![\p{Nd}/])(?<!\p{Nd}\.)(?<month>[0-9]{1,2})/(?<day>[0-9]{1,2})(?=$weekday))"
 ) -join '|'
 $script:tokens = [regex]::new($token)
 $script:pieces = [regex]::new("$token|$blank")
-$script:stepTokens = [regex]::new('(?<![${])\{단계:([a-z0-9]{4,12})\}(?!\})')
+$script:stepTokens = [regex]::new("${brace}단계:([a-z0-9]{4,12})\}")
 $script:editTokens = [regex]::new($draft)
 $script:commandContent = [regex]::new('\S')
 $script:hangul = [regex]::new('[\u1100-\u11FF\u3130-\u318F\uA960-\uA97F\uAC00-\uD7FF\uFFA0-\uFFDC]')
 $script:scan = [regex]::new(
-    "$token(?=$weekday)?|$draft|(?<literal>$literal)(?=$weekday)?|(?<![\p{Nd}{])(?<number>[0-9]{1,3})단계|$blank",
+    "$token(?=$weekday)?|$draft|(?<literal>$literal)(?=$weekday)?|(?<!\p{Nd})(?<number>[0-9]{1,3})단계|$blank",
     [Text.RegularExpressions.RegexOptions]::Compiled)
 $script:invalidFileChar = [regex]::new('[<>:"/\\|?*\x00-\x1F\s]')
 $script:fileVersion = [regex]::new('\A([0-9]+)\.docx\z', [Text.RegularExpressions.RegexOptions]'IgnoreCase, CultureInvariant')
@@ -213,15 +215,12 @@ function Get-WtWorkplanStoreIndex($Store, [string]$Id) {
     if ($Store.Name -cne 'workplans' -or $Store.Schema -ne 1) { throw '작업계획서 저장소 핸들이 아닙니다.' }
     if ($Store.State -notin 'ok', 'missing') { throw "workplans.json은 읽지 못해서 저장하지 않습니다. ($($Store.Error))" }
     if ([string]::IsNullOrWhiteSpace($Id)) { throw '계획서 id가 없습니다.' }
-    $index = -1
+    # id가 겹치면 읽을 때처럼 첫 항목이 그 계획서다(뒤의 것은 고칠 항목으로 그대로 둔다)
     for ($i = 0; $i -lt $Store.Items.Count; $i++) {
         $item = $Store.Items[$i]
-        if ((Test-WtRecordObject $item) -and $item.id -is [string] -and [string]::Equals($item.id, $Id, [StringComparison]::Ordinal)) {
-            if ($index -ge 0) { throw 'id가 겹쳐 편집할 계획서를 정할 수 없습니다.' }
-            $index = $i
-        }
+        if ((Test-WtRecordObject $item) -and $item.id -is [string] -and [string]::Equals($item.id, $Id, [StringComparison]::Ordinal)) { return $i }
     }
-    $index
+    -1
 }
 
 function Save-WtWorkplan($Store, $Plan, [Parameter(Mandatory)][string]$At) {
@@ -238,6 +237,7 @@ function Save-WtWorkplan($Store, $Plan, [Parameter(Mandatory)][string]$At) {
         $items[$index] = $copy
     } else {
         Set-WtField $copy 'rev' 0
+        Set-WtField $copy 'updated' $At
         $items += , $copy
     }
     $entry = Read-WtWorkplanItem $copy
@@ -378,10 +378,15 @@ function Remove-WtWorkplanStep($Plan, [string]$Id) {
 }
 
 function Split-WtWorkplanText([string]$Text, $Plan) {
+    $found = $script:pieces.Matches($Text)
+    if (-not $found.Count) {
+        if ($Text.Length) { [pscustomobject]@{ Kind = 'text'; Text = $Text; Raw = $Text } }
+        return
+    }
     $numbers = Get-WtWorkplanNumbers $Plan
     $date = ConvertFrom-WtDateText $Plan.date
     $at = 0
-    foreach ($match in $script:pieces.Matches($Text)) {
+    foreach ($match in $found) {
         if ($match.Index -gt $at) {
             $plain = $Text.Substring($at, $match.Index - $at)
             [pscustomobject]@{ Kind = 'text'; Text = $plain; Raw = $plain }
@@ -438,7 +443,7 @@ function ConvertTo-WtWorkplanEdit {
     $original = @()
     if ($isLines) {
         $original = @(Copy-WtItem $Lines)
-        $Text = ($original.text -join "`n")
+        $Text = @(foreach ($line in $original) { [string]$line.text }) -join "`n"
     }
     $numbers = Get-WtWorkplanNumbers $Plan
     $visible = $script:stepTokens.Replace($Text, {
@@ -462,18 +467,18 @@ function ConvertFrom-WtWorkplanEdit($Edit, [string]$Text) {
         $match.Value
     })
     if (-not $Edit.IsLines) { return $saved }
-    if (-not $saved.Length) { return , @() }
+    if (-not $saved.Length -and ($Edit.Text.Length -or -not $Edit.Lines.Count)) { return , @() }   # 다 지웠거나 처음부터 없음
 
     # 같은 글이 되풀이돼도 앞 줄의 명령 표시와 모르는 칸부터 한 번씩 잇는다.
     $byText = [Collections.Generic.Dictionary[string, Collections.Generic.Queue[object]]]::new([StringComparer]::Ordinal)
-    foreach ($line in $Edit.Lines) {
+    foreach ($line in @(Copy-WtItem $Edit.Lines)) {
         $key = [string]$line.text
         if (-not $byText.ContainsKey($key)) { $byText.Add($key, [Collections.Generic.Queue[object]]::new()) }
         $byText[$key].Enqueue($line)
     }
     $result = @(foreach ($textLine in $saved.Split("`n")) {
         if ($byText.ContainsKey($textLine) -and $byText[$textLine].Count) {
-            $line = Copy-WtItem ($byText[$textLine].Dequeue())
+            $line = $byText[$textLine].Dequeue()
             Remove-WtWorkplanRedundantCommand $line
             $line
         } else { [pscustomobject]@{ text = $textLine } }
@@ -534,8 +539,11 @@ function Find-WtWorkplanIssues($Plan, [Parameter(Mandatory)][datetime]$Today, [s
     foreach ($row in (Get-WtWorkplanLines $Plan)) {
         $text = $row.Text
         if (-not $text.Length) { continue }
+        $plain = ($null -eq $row.Step -and $row.Field -ceq 'title') -or $row.Field -ceq 'who'   # 자리표를 쓰지 않는 칸
         foreach ($match in $script:scan.Matches($text)) {
             $groups = $match.Groups
+            if ($plain -and ($groups['dateToken'].Success -or $groups['stepId'].Success -or $groups['site'].Success -or
+                    $groups['draftNumber'].Success -or $groups['draftId'].Success)) { continue }
             $check = -1
             $length = $match.Length
             $start = $match.Index
@@ -547,7 +555,7 @@ function Find-WtWorkplanIssues($Plan, [Parameter(Mandatory)][datetime]$Today, [s
                 $hasYear = $groups['year'].Success
                 $month = [int]$groups['month'].Value
                 $day = [int]$groups['day'].Value
-                $year = if ($hasYear) { [int]$groups['year'].Value } else { 2000 }
+                $year = if (-not $hasYear) { 2000 } elseif ($groups['year'].Length -eq 2) { 2000 + [int]$groups['year'].Value } else { [int]$groups['year'].Value }
                 if ($year -lt 1 -or $month -lt 1 -or $month -gt 12 -or $day -lt 1 -or $day -gt [datetime]::DaysInMonth($year, $month)) { continue }
 
                 if ($hasYear) {
@@ -558,6 +566,8 @@ function Find-WtWorkplanIssues($Plan, [Parameter(Mandatory)][datetime]$Today, [s
                 } else {
                     $same = $null -ne $date -and $month -eq $date.Month -and $day -eq $date.Day
                     $wasCopied = $historyDays.Contains($month * 100 + $day)
+                    # 작업 일자의 해에 없는 날(평년 2월 29일)은 지난 계획서 날짜일 때만 본다
+                    if (-not $wasCopied -and $null -ne $date -and $day -gt [datetime]::DaysInMonth($date.Year, $month)) { continue }
                     if ($weekday.Success -and $null -ne $date -and $day -le [datetime]::DaysInMonth($date.Year, $month)) {
                         $weekdayDate = [datetime]::new($date.Year, $month, $day)
                     }
@@ -566,9 +576,8 @@ function Find-WtWorkplanIssues($Plan, [Parameter(Mandatory)][datetime]$Today, [s
                 if ($weekday.Success) { $length = $groups['weekdaySuffix'].Index + $groups['weekdaySuffix'].Length - $start }
             } elseif ($groups['stepId'].Success) {
                 if (-not $numbers.ContainsKey($groups['stepId'].Value)) { $check = 5 }
-            } elseif ($groups['draftNumber'].Success) {
-                $number = 0
-                if (-not [int]::TryParse($groups['draftNumber'].Value, [ref]$number) -or $number -lt 1 -or $number -gt $numbers.Count) { $check = 5 }
+            } elseif ($groups['draftNumber'].Success -or $groups['draftId'].Success) {
+                $check = 5   # 저장한 글에서는 {단계:id}만 이어진 참조다
             } elseif ($groups['number'].Success) { $check = 6 }
             elseif ($groups['blank'].Success) { $check = 7 }
 
@@ -590,7 +599,7 @@ function Find-WtWorkplanIssues($Plan, [Parameter(Mandatory)][datetime]$Today, [s
         if (-not $symbols.Length) { continue }
         $start = $text.IndexOfAny($symbols)
         if ($start -lt 0) { continue }
-        $tokens = $script:tokens.Matches($text)
+        $tokens = if ($plain) { @() } else { $script:tokens.Matches($text) }
         $tokenIndex = 0
         while ($start -ge 0) {
             while ($tokenIndex -lt $tokens.Count -and $tokens[$tokenIndex].Index + $tokens[$tokenIndex].Length -le $start) { $tokenIndex++ }
@@ -662,7 +671,7 @@ function Convert-WtWorkplanIssue($Plan, [object[]]$Issue) {
     $changed = 0
     $grouped = $Issue | Where-Object {
         $_.Check -cin '글로 적은 작업 일자', '지난 계획서 날짜', '글로 적은 단계 번호'
-    } | Group-Object -Property { "$($_.Step)/$($_.Field)/$($_.Line)" }
+    } | Group-Object -CaseSensitive -Property { "$($_.Step)/$($_.Field)/$($_.Line)" }
     foreach ($group in $grouped) {
         $first = $group.Group[0]
         $field = $first.Field
@@ -686,14 +695,25 @@ function Convert-WtWorkplanIssue($Plan, [object[]]$Issue) {
             $line = $textLines[$lineIndex]
         }
         $before = $changed
+        # 지금 줄에서도 같은 자리가 통째로 걸리는 것만 바꾼다 (앞뒤 글자가 바뀌어 다른 값이 된 자리는 건너뛴다)
+        $alive = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+        foreach ($match in $script:scan.Matches($line)) {
+            $suffix = $match.Groups['weekdaySuffix']
+            $end = if ($suffix.Success) { $suffix.Index + $suffix.Length } else { $match.Index + $match.Length }
+            [void]$alive.Add("$($match.Index)+$($end - $match.Index)")
+        }
         foreach ($one in ($group.Group | Sort-Object -Property Start -Descending -Stable)) {
             $start = $one.Start
             $length = $one.Length
             if ($null -eq $start -or $start -lt 0 -or $length -le 0 -or $start + $length -gt $line.Length -or
                 -not [string]::Equals($line.Substring($start, $length), $one.Match, [StringComparison]::Ordinal)) { continue }
             $replacement = Get-WtWorkplanReplacement $one $ids
-            if (-not $replacement) { continue }
-            $line = $line.Remove($start, $length).Insert($start, $replacement)
+            if (-not $replacement -or -not $alive.Contains("$start+$length")) { continue }
+            $next = $line.Remove($start, $length).Insert($start, $replacement)
+            # $나 겹친 중괄호에 붙어 자리표가 되지 못하는 자리는 그대로 둔다
+            $real = @($script:tokens.Matches($next) | Where-Object { $_.Index -ge $start -and $_.Index -lt $start + $replacement.Length }).Count
+            if ($real -ne $script:tokens.Matches($replacement).Count) { continue }
+            $line = $next
             $changed++
         }
         if ($changed -eq $before) { continue }
