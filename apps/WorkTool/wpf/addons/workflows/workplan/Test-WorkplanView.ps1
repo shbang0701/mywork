@@ -1257,9 +1257,9 @@ try {
     $box.Select(0, 1); $box.SelectedText = ''
     [void](Send-WtTestKey 'LeftShift'); $shiftKeeps = $doc.Edit.Composing
     $enterPass = Send-WtTestKey 'Return'
-    $plainKey = "$shiftKeeps|$($doc.Edit.Composing)|$(Get-WtTestSuggest)|$($box.Text.Length)"
+    $plainKey = "$shiftKeeps|$($doc.Edit.Composing)|$(Get-WtTestSuggest)|$enterPass"   # 넣은 글은 보지 않는다: 글 상자의 Enter는 실제 키보드의 Ctrl · Shift를 본다
     Close-WtTestCell -Cancel
-    Assert-WtTest 'WPF 한글 조합: 글자를 지워 조합이 취소되면 조합 표시가 풀리고 @ 메뉴가 닫혀 화살표 · Enter를 가로채지 않는다' ($compOn -and -not $compOff -and $down -ceq '|False' -and $plainKey -ceq 'True|False||2') "$compOn $compOff / $down / $plainKey"
+    Assert-WtTest 'WPF 한글 조합: 글자를 지워 조합이 취소되면 조합 표시가 풀리고 @ 메뉴가 닫혀 화살표 · Enter를 가로채지 않는다' ($compOn -and -not $compOff -and $down -ceq '|False' -and $plainKey -ceq 'True|False||False') "$compOn $compOff / $down / $plainKey"
 
     # Esc로 버린 칸에 늦게 온 글
     $titleWas = Get-WtTestStored 'title'
