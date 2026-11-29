@@ -1178,12 +1178,14 @@ try {
     & $mod { Update-WtPlanView }; Sync-WtTestView 1
     $closedStep = "$(Get-WtTestHeads)|$($null -eq $doc.Edit)|$((Get-WtTestMods).Count)"
     [void](Open-WtTestCell 'c3d4/body'); $box = Get-WtTestBox; $session = $doc.Edit
+    # 칸이 화면에서 한 번이라도 떨어지면 조합이 끊긴다
+    $script:testDetached = 0; [System.Windows.PresentationSource]::AddSourceChangedHandler($box, [System.Windows.SourceChangedEventHandler]{ $script:testDetached++ }); $script:testDetached = 0
     Edit-WtTestFile { param($items) foreach ($x in $items) { if ($x.id -ceq $rest.id) { $x.steps = @($x.steps[1], $x.steps[0]) }; $x } }
     & $mod { Update-WtPlanView }; Sync-WtTestView 1
-    $reorder = "$(Get-WtTestHeads)|$([object]::ReferenceEquals($doc.Edit, $session))|$($box.IsKeyboardFocused)|$([System.Windows.Automation.AutomationProperties]::GetName($box))"
+    $reorder = "$(Get-WtTestHeads)|$([object]::ReferenceEquals($doc.Edit, $session))|$($box.IsKeyboardFocused)|$([System.Windows.Automation.AutomationProperties]::GetName($box))|$script:testDetached"
     Close-WtTestCell
     Assert-WtTest 'WPF 합치기: 글을 친 단계를 바깥에서 지워도 남기고, 열어만 둔 단계면 닫으며, 순서가 바뀌어도 열린 칸의 포커스가 그대로다' (
-        $keptStep -ceq '1사전:a1b2,2작업:b2c3,3작업:c3d4|True|True' -and $keptSaved -ceq '비정상 시 {단계:a1b2} 복구 친 글 더|True' -and $closedStep -ceq '1사전:a1b2,2작업:c3d4|True|0' -and $reorder -ceq '1작업:c3d4,2사전:a1b2|True|True|1단계 상세 작업') "$keptStep / $keptSaved / $closedStep / $reorder"
+        $keptStep -ceq '1사전:a1b2,2작업:b2c3,3작업:c3d4|True|True' -and $keptSaved -ceq '비정상 시 {단계:a1b2} 복구 친 글 더|True' -and $closedStep -ceq '1사전:a1b2,2작업:c3d4|True|0' -and $reorder -ceq '1작업:c3d4,2사전:a1b2|True|True|1단계 상세 작업|0') "$keptStep / $keptSaved / $closedStep / $reorder"
 
     # 더 보기 · 구간 · 목록 메뉴는 열 때의 것
     Reset-WtTestRest; $doc = Get-WtTestDoc
@@ -1191,9 +1193,10 @@ try {
     Invoke-WtTestClick $more
     & $mod { param($id) Open-WtPlanItem $id } $other.id; Sync-WtTestView
     [void](Open-WtTestCell 'reason')
-    $handled = Send-WtTestMenu $more
+    $menus = & $mod { $script:testMenus }
+    $handled = Send-WtTestMenu $more   # 키보드로 열면 누를 때와 같은 자리에 연다
     $moreIds = @($more.ContextMenu.Items | Where-Object { $_ -is [System.Windows.Controls.MenuItem] -and $_.Header -in '복사해서 만들기', '삭제' } | ForEach-Object { $_.Tag.Value }) -join ','
-    $moreState = "$handled|$($moreIds -ceq "$($other.id),$($other.id)")|$($null -eq $doc.Edit)"
+    $moreState = "$handled$((& $mod { $script:testMenus }) - $menus)|$($moreIds -ceq "$($other.id),$($other.id)")|$($null -eq $doc.Edit)"
     & $mod { param($id) Open-WtPlanItem $id } $rest.id; Sync-WtTestView
     $phase = $doc.Rows['b2c3'].Phase
     Invoke-WtTestClick $phase
@@ -1212,7 +1215,7 @@ try {
     $ids = @((Get-WtTestPlan).steps | ForEach-Object id)
     $menuState = "$($ids.Count)|$($ids.IndexOf('b2c3'))|$($ids.IndexOf('c3d4'))"
     Assert-WtTest 'WPF 메뉴: 더 보기를 우클릭 · Shift+F10으로 열어도 지금 계획서의 것이고(열린 칸은 닫음), 구간 · 단계 메뉴도 열 때 · 누를 때의 단계를 쓴다' (
-        $moreState -ceq 'False|True|True' -and $phaseChecked -in '✓ 사후', '문서 메뉴' -and $menuState -ceq '5|2|4') "$moreState / $phaseChecked / $menuState"
+        $moreState -ceq 'True1|True|True' -and $phaseChecked -in '✓ 사후', '문서 메뉴' -and $menuState -ceq '5|2|4') "$moreState / $phaseChecked / $menuState"
 
     # @ 메뉴: 조합 중 Enter · Tab
     Reset-WtTestRest; $doc = Get-WtTestDoc
