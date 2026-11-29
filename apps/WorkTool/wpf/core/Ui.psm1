@@ -3581,6 +3581,8 @@ function Set-WtSidePanelLayout($Panel, [bool]$Collapsed, [bool]$Narrow) {
     $gap = (Get-WtStyleDictionary)['F.SidePanel.Gap']
     $Panel.Root.Margin = if ($Panel.Side -eq 'Right') { [System.Windows.Thickness]::new($gap, 0, 0, 0) } else { [System.Windows.Thickness]::new(0, 0, $gap, 0) }
     $Panel.Expanded.BorderThickness = [System.Windows.Thickness]::new($(if ($Narrow -and -not $Collapsed) { 1 } else { 0 }))
+    # 겹칠 때 카드는 레일 자리보다 넓다. 넘치는 만큼 왼쪽 여백을 빼지 않으면 WPF가 레일 폭으로 잘라 그린다
+    $Panel.Expanded.Margin = [System.Windows.Thickness]::new($(if ($Narrow -and -not $Collapsed) { $railWidth - $Panel.Width } else { 0 }), 0, 0, 0)
     [System.Windows.Controls.DockPanel]::SetDock($Panel.Collapse, $(if ($Panel.Side -eq 'Right') { 'Left' } else { 'Right' }))
     $Panel.CollapseGlyph.Text = [string][char]$(if ($Panel.Side -eq 'Right') { 0xE76C } else { 0xE76B })
     $Panel.OpenGlyph.Text = [string][char]$(if ($Panel.Side -eq 'Right') { 0xE76B } else { 0xE76C })

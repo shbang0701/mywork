@@ -1950,7 +1950,8 @@ pie
                 [System.Windows.Controls.Grid]::SetColumn($small, 1); [void]$hostGrid.Children.Add($small)
                 $hostGrid.Measure([System.Windows.Size]::new(600,300)); $hostGrid.Arrange([System.Windows.Rect]::new(0,0,600,300))
                 $overlay = $small.Width -eq 28 -and $smallPanel.Expanded.ActualWidth -eq 280 -and $main.ActualWidth -eq 564 -and
-                    $smallPanel.Expanded.TranslatePoint([System.Windows.Point]::new(0,0), $small).X -eq -252 -and $null -eq $smallPanel.Expanded.Effect
+                    $smallPanel.Expanded.TranslatePoint([System.Windows.Point]::new(0,0), $small).X -eq -252 -and $null -eq $smallPanel.Expanded.Effect -and
+                    $null -eq [System.Windows.Controls.Primitives.LayoutInformation]::GetLayoutClip($smallPanel.Expanded)   # 레일 폭으로 잘리지 않는다
                 Set-WtSidePanelCollapsed $smallPanel $true
                 $script:window.Width = 1280; Update-WtSidePanel $smallPanel
                 $wideRestore = $small.Width -eq 28 -and $smallPanel.Collapsed

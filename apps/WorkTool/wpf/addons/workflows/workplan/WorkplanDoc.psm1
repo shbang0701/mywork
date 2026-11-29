@@ -105,7 +105,7 @@ function New-WtPlanDocument([hashtable]$On) {
         Root = $root; Scroll = $scroll; Paper = $paper; Flow = $flow; Over = $over; Grip = $grip; Plus = $plus; Line = $line
         On = $(if ($On) { $On } else { @{} }); Plan = $null; Numbers = $null; ReadOnly = $false; DateText = ''
         Cells = [System.Collections.Specialized.OrderedDictionary]::new([StringComparer]::Ordinal); Rows = [System.Collections.Generic.Dictionary[string, object]]::new([StringComparer]::Ordinal)
-        Steps = $null; Kinds = @(); KindSlash = $null; Bad = @{}; Edit = $null; Building = $false; Built = 0; Tail = $null; Draws = 0; Drag = $null; DragTimer = $null; Current = ''; Room = 8
+        Steps = $null; Kinds = @(); Bad = @{}; Edit = $null; Building = $false; Built = 0; Tail = $null; Draws = 0; Drag = $null; DragTimer = $null; Current = ''; Room = 8
     }
     Set-WtPlanColumns $root
     if (-not $script:scaleHandler) {
@@ -115,8 +115,8 @@ function New-WtPlanDocument([hashtable]$On) {
     $paper.Add_MouseMove({ param($s, $e) $p = $e.GetPosition($script:doc.Over); Update-WtPlanHandles $p.X $p.Y })
     $paper.Add_MouseLeave({ if (-not $script:doc.Drag) { Hide-WtPlanHandles } })
     $scroll.Add_ScrollChanged({ param($s, $e) if ($e.VerticalChange -and $script:doc.Edit) { Hide-WtPlanSuggest $script:doc.Edit } })
-    # 칸 밖의 빈 자리를 눌러도 열린 칸을 닫는다 (포커스를 받지 않는 자리라 포커스 이동이 오지 않는다)
-    $root.Add_PreviewMouseDown({ param($s, $e) if ($script:doc.Edit -and -not (Test-WtPlanInside $e.OriginalSource $script:doc.Edit)) { Close-WtPlanCell -Focus } })
+    # 칸 밖의 빈 자리를 눌러도 열린 칸을 닫는다 (포커스를 받지 않는 자리라 포커스 이동이 오지 않는다). 스크롤 막대는 칸을 연 채 쓴다
+    $root.Add_PreviewMouseDown({ param($s, $e) if ($script:doc.Edit -and -not (Test-WtPlanInside $e.OriginalSource $script:doc.Edit) -and -not (Test-WtPlanScrollBar $e.OriginalSource)) { Close-WtPlanCell -Focus } })
     $plus.Add_Click({ param($s, $e) Invoke-WtPlanOn 'Act' 'insert', ([int]$s.Tag) })
     $plus.Add_MouseEnter({ Set-WtPlanLine ([int]$script:doc.Plus.Tag) })
     $plus.Add_MouseLeave({ if (-not $script:doc.Drag) { $script:doc.Line.Visibility = 'Collapsed' } })
@@ -130,7 +130,16 @@ function New-WtPlanDocument([hashtable]$On) {
     $flow.Add_PreviewMouseLeftButtonDown({ param($s, $e) Invoke-WtPlanPress $e })
     $flow.AddHandler([System.Windows.Controls.Primitives.ButtonBase]::ClickEvent, [System.Windows.RoutedEventHandler]{ param($s, $e) Invoke-WtPlanClick $e.OriginalSource })
     $paper.ContextMenu = New-WtHomePinContextMenu
-    $paper.Add_ContextMenuOpening({ param($s, $e) Update-WtPlanMenu $s.ContextMenu $e.OriginalSource ($e.CursorLeft -ge 0); if (-not $s.ContextMenu.Items.Count) { $e.Handled = $true } })
+    $paper.Add_ContextMenuOpening({
+            param($s, $e)
+            $byMouse = $e.CursorLeft -ge 0
+            Update-WtPlanMenu $s.ContextMenu $e.OriginalSource $byMouse
+            if (-not $s.ContextMenu.Items.Count) { $e.Handled = $true; return }
+            # 키보드로 열면 고른 칸에 연다 (문서는 길어서 가운데가 화면 밖일 수 있다)
+            $place = [System.Windows.Rect]::Empty
+            if (-not $byMouse -and $e.OriginalSource -is [System.Windows.UIElement]) { try { $place = [System.Windows.Rect]::new($e.OriginalSource.TranslatePoint([System.Windows.Point]::new(0, 0), $s), $e.OriginalSource.RenderSize) } catch { } }
+            [System.Windows.Controls.ContextMenuService]::SetPlacementRectangle($s, $place)
+        })
     $root
 }
 
@@ -154,6 +163,15 @@ function New-WtPlanCell([string]$Key, $Spec, $Slot, [string]$StepId, [string]$La
     $script:doc.Cells[$Key] = $cell
     Set-WtPlanCellView $cell
     $cell
+}
+
+function Test-WtPlanScrollBar($Element) {
+    $node = $Element
+    while ($node -is [System.Windows.Media.Visual]) {
+        if ($node -is [System.Windows.Controls.Primitives.ScrollBar]) { return $true }
+        $node = [System.Windows.Media.VisualTreeHelper]::GetParent($node)
+    }
+    $false
 }
 
 # 요소가 든 칸. 보는 단추의 Tag가 칸이다
@@ -561,6 +579,7 @@ function Update-WtPlanDocument($Plan, [string[]]$Only) {
         foreach ($part in 'time', 'body', 'who') { $doc.Cells.Remove("$id/$part") }
     }
     Update-WtPlanNoSteps
+    if (-not $doc.Drag) { Hide-WtPlanHandles }   # 줄 자리가 바뀔 수 있다. 마우스가 움직이면 다시 놓는다
     for ($i = 0; $i -lt $Plan.steps.Count; $i++) {
         $step = $Plan.steps[$i]
         $row = $null
@@ -724,7 +743,10 @@ function Open-WtPlanCell([string]$Key, $At, [switch]$NoFocus) {
         [void](Update-WtPlanDateEdit $session -Strict:([bool]$doc.DateText))
     }
     Set-WtPlanBoxCaret $session $At
-    if (-not $NoFocus) { [void]$box.Focus() }
+    if (-not $NoFocus) {
+        if (-not $box.IsVisible) { $doc.Root.UpdateLayout() }   # 문서가 막 보이게 된 때(첫 계획서)는 배치해야 포커스를 받는다
+        [void]$box.Focus()
+    }
     Request-WtPlanMarks $session
     Request-WtPlanCaret $session
     $true
@@ -748,7 +770,8 @@ function Initialize-WtPlanSession($Session) {
             if ($cell.Tokens) { $Session.Text = ConvertTo-WtWorkplanEdit -Plan $doc.Plan -Text $stored; $Session.Text.Text } else { $stored }
         }
     }
-    $Session.Box.Text = ([string]$text).Replace("`n", "`r`n")
+    $Session.OpenedText = [string]$text
+    $Session.Box.Text = $Session.OpenedText.Replace("`n", "`r`n")
     $Session.Opened = Get-WtPlanCellValue $cell
     $Session.OpenedKey = Get-WtPlanValueKey $Session.Opened
     $Session.LastKey = $Session.OpenedKey
@@ -784,7 +807,7 @@ function ConvertFrom-WtPlanBox($Session, [string]$BoxText) {
             return @{ Title = (ConvertFrom-WtWorkplanEdit $Session.Title $head); Lines = @($lines) }
         }
         default {
-            if ($Session.Cell.Kind -eq 'one') { $text = $text.Replace("`n", ' ') }
+            if ($Session.Cell.Kind -eq 'one' -and -not $Session.OpenedText.Contains("`n")) { $text = $text.Replace("`n", ' ') }   # 저장된 글이 여러 줄이면 그대로 둔다
             if ($Session.Cell.Tokens) { return ConvertFrom-WtWorkplanEdit $Session.Text $text }
             return $text
         }

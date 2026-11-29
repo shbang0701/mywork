@@ -799,17 +799,19 @@ try {
     [void](New-WtTestStore 'workplan-empty' @())
     Set-WtSetting 'workplan.last' ''
     $view = Open-WtTestView
+    $newButton = & $mod { $script:ui.State.Content.Children[1] }
+    [void]$newButton.Focus()
     $emptyState = & $mod { "$($script:ui.State.Visibility)|$($script:ui.State.Content.Children[0].Text)|$($script:ui.Head.Visibility)|$($script:ui.Side.Visibility)" }
-    & $mod { Invoke-WtPlanKey ([System.Windows.Input.Key]::N) ([System.Windows.Input.ModifierKeys]::Control) } | Out-Null; Sync-WtTestView
-    $made = "$((Get-WtTestDoc).Edit.Cell.Key)|$(@(Get-WtTestFile).Count)|$(& $mod { $script:ui.State.Visibility })"
+    Invoke-WtTestClick $newButton; Sync-WtTestView
+    $made = "$((Get-WtTestBox).IsKeyboardFocused)|$((Get-WtTestDoc).Edit.Cell.Key)|$(@(Get-WtTestFile).Count)|$(& $mod { $script:ui.State.Visibility })"
     Close-WtTestCell
     $test = New-WtTestData 'workplan-bad'; $tests.Add($test)
     [System.IO.File]::WriteAllText((Get-WtStorePath 'workplans'), '[]')
     $view = Open-WtTestView
     $badState = & $mod { "$($script:ui.State.Content.Children[0].Text)" }
     $retryButton = & $mod { $script:ui.State.Content.Children[1] }
-    Assert-WtTest 'WPF 상태: 비어 있으면 한 줄과 빈 계획서 단추(Ctrl+N도), 읽지 못한 파일은 이유와 다시 시도' (
-        $emptyState -ceq 'Visible|작업계획서가 없습니다.|Collapsed|Collapsed' -and $made -ceq 'title|1|Collapsed' -and $badState -like '작업계획서를 읽지 못했습니다.*' -and $retryButton -is [System.Windows.Controls.Button]) "$emptyState / $made / $badState"
+    Assert-WtTest 'WPF 상태: 비어 있으면 한 줄과 빈 계획서 단추(누르면 제목 칸에 바로 칠 수 있음), 읽지 못한 파일은 이유와 다시 시도' (
+        $emptyState -ceq 'Visible|작업계획서가 없습니다.|Collapsed|Collapsed' -and $made -ceq 'True|title|1|Collapsed' -and $badState -like '작업계획서를 읽지 못했습니다.*' -and $retryButton -is [System.Windows.Controls.Button]) "$emptyState / $made / $badState"
     [System.IO.File]::Delete((Get-WtStorePath 'workplans'))
 
     # ---- 큰 계획서 · 좁은 창 · 글자 크기 · 파스텔 ------------------------------------------------------------
@@ -859,6 +861,22 @@ try {
             $buttons = & $mod { @($script:ui.AddStep, $script:ui.Docx, $script:ui.More | Where-Object { $p = $_.TranslatePoint([System.Windows.Point]::new($_.ActualWidth, 0), $script:ui.Card); $p.X -gt $script:ui.Card.ActualWidth }).Count }
             "$($doc.Scroll.ScrollableWidth -eq 0 -and $doc.Flow.ActualWidth -le $doc.Scroll.ViewportWidth)|$cut|$buttons|$([Math]::Round($side.ActualWidth))"
         }) -join ' '
+    # 좁은 창에서 겹쳐 열기: 카드가 레일 폭으로 잘리지 않고 문서 위에서 눌리며, 확인 줄을 누르면 접히고 접힘 설정은 그대로다
+    & $shell { $script:window = [pscustomobject]@{ ActualWidth = 1024; Width = 1024 } }
+    Set-WtSetting 'ui.fontScale' 'm'
+    Set-WtSetting 'workplan.sideCollapsed' $false
+    $view = Open-WtTestView 968 576
+    $side = & $sideMod { $script:side.Root }
+    $card = $side.FindName('Expanded')
+    Invoke-WtTestClick $side.FindName('Open'); Sync-WtTestView
+    $at = $card.TranslatePoint([System.Windows.Point]::new(20, 300), $view)
+    $hit = $view.InputHitTest($at)
+    $node = $hit; while ($node -and -not [object]::ReferenceEquals($node, $card)) { $node = [System.Windows.Media.VisualTreeHelper]::GetParent($node) }
+    $over = "$($card.ActualWidth)|$($null -eq [System.Windows.Controls.Primitives.LayoutInformation]::GetLayoutClip($card))|$($null -ne $node)"
+    & $mod { Open-WtPlanIssue ([pscustomobject]@{ Start = $null }) }; Sync-WtTestView
+    $over += "|$($card.Visibility)|$((Get-WtTestDoc).Edit.Cell.Key)|$([bool](Get-WtSetting 'workplan.sideCollapsed'))"
+    Close-WtTestCell
+    Assert-WtTest 'WPF 좁은 창: 겹쳐 연 오른쪽 카드가 잘리지 않고 문서 위에서 눌리며, 확인 줄을 누르면 접히고 그 칸이 열린다 (접힘 설정은 그대로)' ($over -ceq '288|True|True|Collapsed|date|False') $over
     & $shell { $script:window = $null }
     Set-WtSetting 'ui.fontScale' 'm'
     Assert-WtTest 'WPF 좁은 창 · 글자 크기: 1280 × 672 · 1024 × 640에서 문서와 머리 단추가 넘치지 않고, 1200 미만이면 오른쪽 카드가 레일(28)이다' ($fits -ceq 'True|0|0|288 True|0|0|28 True|0|0|28 True|0|0|288') $fits
