@@ -1,0 +1,78 @@
+{
+  "schema": 1,
+  "saved": "2026-11-29T09:00:00+09:00",
+  "extraTop": { "labels": ["장비"], "note": "2026-11-29T09:00:00" },
+  "items": [
+    {
+      "id": "a1b2c3d4e5f6",
+      "created": "2026-11-27T09:00:00+09:00",
+      "updated": "2026-11-29T09:00:00+09:00",
+      "rev": 3,
+      "deleted": null,
+      "title": "장비 점검",
+      "date": "2026-12-04",
+      "fields": { "kind": "정기", "target": "SRV-01", "extraField": { "labels": ["서버", null] } },
+      "steps": [
+        {
+          "id": "3f9a",
+          "phase": "작업",
+          "time": "",
+          "title": "증적 확인",
+          "lines": [{ "text": "echo 점검", "command": true, "extraLine": ["항목", null] }],
+          "who": "홍길동",
+          "extraStep": { "enabled": false }
+        }
+      ],
+      "copiedFrom": null,
+      "allowed": [],
+      "builds": [],
+      "extraPlan": { "value": 0.000000000000000000000000000001 }
+    },
+    null,
+    {
+      "id": "b1b2c3d4e5f6",
+      "created": "2026-11-27T09:00:00+09:00",
+      "updated": "2026-11-29T09:00:00+09:00",
+      "title": "다른 구간",
+      "date": "내일",
+      "fields": { "kind": "정기" },
+      "steps": [{ "id": "abc1", "phase": "전환", "time": "", "title": "", "lines": [], "who": "" }],
+      "copiedFrom": null,
+      "allowed": [],
+      "builds": []
+    },
+    {
+      "id": "c1b2c3d4e5f6",
+      "created": "2026-11-27T09:00:00+09:00",
+      "updated": "2026-11-29T09:00:00+09:00",
+      "title": "다른 구분",
+      "date": null,
+      "fields": { "kind": "수시" },
+      "steps": [],
+      "copiedFrom": null,
+      "allowed": [],
+      "builds": []
+    },
+    {
+      "id": "d1b2c3d4e5f6",
+      "created": "2026-11-27T09:00:00+09:00",
+      "updated": "2026-11-29T09:00:00+09:00",
+      "title": "날짜를 고칠 계획서",
+      "date": "2026-13-40",
+      "fields": { "kind": "" },
+      "steps": [],
+      "copiedFrom": null,
+      "allowed": [],
+      "builds": []
+    },
+    ["깨진 목록"],
+    [],
+    "깨진 글",
+    { "id": "e1b2c3d4e5f6", "deleted": "2026-11-27T09:00:00+09:00" },
+    {
+      "id": "f1b2c3d4e5f6",
+      "deleted": "2026-08-29T08:00:00+09:00",
+      "title": "오래전에 지운 계획서"
+    }
+  ]
+}

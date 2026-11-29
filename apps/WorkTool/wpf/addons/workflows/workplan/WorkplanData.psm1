@@ -1,0 +1,735 @@
+<#
+.SYNOPSIS
+    작업계획서의 저장 · 단계 번호 · 자리표 · 확인을 계산한다.
+
+.DESCRIPTION
+    저장소 workplans, schema 1. 계획서는 JSON과 같은 객체로 주고받는다.
+    core의 Records · Storage를 먼저 불러온다. 오늘과 앱 시각은 호출자가 준다.
+    New(-Author -Owner), Copy(-Plan), Save(-Store -Plan), Remove · Restore(-Store -Id)는
+    공통 형식의 시각 글 yyyy-MM-ddTHH:mm:sszzz를 -At으로 받는다.
+    Get-WtWorkplanStore는 Store · Items · Entries(Id · Item · State · Problem) · Error,
+    Save-WtWorkplan과 Remove-WtWorkplan은 다음 저장에 쓸 핸들을 돌려준다.
+    Save의 Plan은 읽은 원본을 복사해 바꾼 전체 객체 또는 새 계획서다.
+
+    Add-WtWorkplanStep -Plan [-Index]: 0부터 세는 삽입 자리(기본은 맨 뒤).
+    Move-WtWorkplanStep -Plan -Id -Index: 옮긴 뒤의 0부터 세는 자리.
+    Remove-WtWorkplanStep -Plan -Id: 단계 id로 지운다. 세 함수는 Plan · Shifted · Refs를 돌려준다.
+    Shifted와 Refs는 남은 단계와 참조 중 번호가 바뀐 수다. 번호가 사라진 참조는 확인에서 찾는다.
+    참조를 편집하는 칸은 번호를 바꾸기 전에 닫는다.
+
+    Test-WtWorkplanCommand -Line은 글 또는 { text, command } 줄을 받는다.
+    ConvertTo-WtWorkplanEdit -Plan -Text 또는 -Lines: 편집 상태를 돌려준다.
+    ConvertFrom-WtWorkplanEdit -Edit -Text: 글 칸은 문자열, 줄 목록은 배열로 돌려준다.
+    Find-WtWorkplanIssues의 Check는 설계 표 이름, Level은 error · warning이다.
+    Text는 저장한 줄 전체, Match는 그 안에서 걸린 글이다. 작업 일자 줄에는 사유를 담는다.
+    -IsDayOff는 평일 날짜를 받아 참·거짓을 답하는 함수이고, -BadChars는 기호를 이은 글이다.
+    Set-WtWorkplanAllowed -Plan -Issue: 허용할 확인 결과들을 받아 복사본에 적는다.
+    Convert-WtWorkplanIssue -Plan -Issue: 확인 결과들을 받아 Plan · Changed를 돌려준다.
+    Get-WtWorkplanFileName -Plan -Existing: 기존 파일 이름 목록을 받아 Name · N을 돌려준다.
+
+.EXAMPLE
+    $plan = New-WtWorkplan -Author '홍길동' -Owner '' -At '2026-11-29T09:00:00+09:00'
+    Find-WtWorkplanIssues -Plan $plan -Today ([datetime]::new(2026, 11, 29))
+#>
+#Requires -Version 7.0
+
+$ErrorActionPreference = 'Stop'
+
+$script:inv = [Globalization.CultureInfo]::InvariantCulture
+$script:phases = @('사전', '작업', '사후')
+$script:fieldDefaults = [ordered]@{
+    time = ''; target = ''; author = ''; owner = ''; vendor = ''; dept = '[   ]'; kind = ''; kindText = ''
+    number = '[   ]'; version = 'v1.0'; reason = '[   ]'; impact = '[   ]'; prepare = '[   ]'
+    criteria = '[   ]'; procedure = '[   ]'; notify = '[   ]'; deadline = '[   ]'
+}
+$script:weekdays = @('일', '월', '화', '수', '목', '금', '토')
+$script:checkNames = @('작업 일자', '요일', '글로 적은 작업 일자', '지난 계획서 날짜', '다른 날짜',
+    '단계 참조', '글로 적은 단계 번호', '빈칸', '쓰지 않는 기호')
+$script:allowable = @('글로 적은 작업 일자', '지난 계획서 날짜', '다른 날짜', '글로 적은 단계 번호', '쓰지 않는 기호')
+
+# 자리표 앞의 달러와 겹친 중괄호를 보존한다. 여러 확인에서 쓰는 무늬는 불러올 때 한 번 만든다.
+$script:stepId = [regex]::new('\A[a-z0-9]{4,12}\z')
+$token = '(?<![${])\{(?:(?<dateToken>작업일8?|작업년|작업월일|요일)|단계:(?<stepId>[a-z0-9]{4,12})|(?<site>현장))\}(?!\})'
+$draft = '(?<![${])\{(?:(?<draftNumber>[0-9]+)단계|없는 단계:(?<draftId>[a-z0-9]{4,12}))\}(?!\})'
+$blank = '(?<blank>\[[^\S\r\n]+\])'
+$weekday = ' ?(?<weekdaySuffix>\((?<weekday>[일월화수목금토])(?:요일)?\))'
+$gap = '[^\S\r\n]*'
+$literal = @(
+    '(?<compact>(?<!\p{Nd})(?!(?<=[a-fA-F])[0-9]{8}[a-fA-F])(?<year>20[0-9]{2})(?<month>[0-9]{2})(?<day>[0-9]{2})(?!\p{Nd}))'
+    '(?<separated>(?<!\p{Nd})(?<!\p{Nd}\.)(?<year>20[0-9]{2})(?<separator>[-./])(?<month>[0-9]{1,2})\k<separator>(?<day>[0-9]{1,2})(?!\p{Nd})(?!\.\p{Nd}))'
+    "(?<koreanYear>(?<!\p{Nd})(?<year>[0-9]{4})년$gap(?<month>[0-9]{1,2})월$gap(?<day>[0-9]{1,2})일)"
+    "(?<koreanMonth>(?<!\p{Nd})(?<month>[0-9]{1,2})월$gap(?<day>[0-9]{1,2})일)"
+    "(?<shortSlash>(?<![\p{Nd}/])(?<month>[0-9]{1,2})/(?<day>[0-9]{1,2})(?=$weekday))"
+) -join '|'
+$script:tokens = [regex]::new($token)
+$script:pieces = [regex]::new("$token|$blank")
+$script:stepTokens = [regex]::new('(?<![${])\{단계:([a-z0-9]{4,12})\}(?!\})')
+$script:editTokens = [regex]::new($draft)
+$script:commandContent = [regex]::new('\S')
+$script:hangul = [regex]::new('[\u1100-\u11FF\u3130-\u318F\uA960-\uA97F\uAC00-\uD7FF\uFFA0-\uFFDC]')
+$script:scan = [regex]::new(
+    "$token(?=$weekday)?|$draft|(?<literal>$literal)(?=$weekday)?|(?<![\p{Nd}{])(?<number>[0-9]{1,3})단계|$blank",
+    [Text.RegularExpressions.RegexOptions]::Compiled)
+$script:invalidFileChar = [regex]::new('[<>:"/\\|?*\x00-\x1F\s]')
+$script:fileVersion = [regex]::new('\A([0-9]+)\.docx\z', [Text.RegularExpressions.RegexOptions]'IgnoreCase, CultureInvariant')
+
+# ---- 자료와 저장 -----------------------------------------------------------------------------
+
+function Assert-WtWorkplanStamp([string]$At) {
+    $stamp = ConvertFrom-WtStamp $At
+    if ($null -eq $stamp) { throw '앱 시각은 시간대를 포함한 공통 형식으로 주어야 합니다.' }
+    $stamp
+}
+
+function New-WtWorkplan([string]$Author = '', [string]$Owner = '', [Parameter(Mandatory)][string]$At) {
+    $null = Assert-WtWorkplanStamp $At
+    $fields = [ordered]@{}
+    foreach ($key in $script:fieldDefaults.Keys) { $fields[$key] = $script:fieldDefaults[$key] }
+    $fields.author = $Author
+    $fields.owner = $Owner
+    [pscustomobject][ordered]@{
+        id = New-WtId; created = $At; updated = $At; rev = 0; deleted = $null
+        title = ''; date = $null; fields = [pscustomobject]$fields; steps = @()
+        copiedFrom = $null; allowed = @(); builds = @()
+    }
+}
+
+function Copy-WtWorkplan($Plan, [Parameter(Mandatory)][string]$At) {
+    $null = Assert-WtWorkplanStamp $At
+    $copy = Copy-WtItem $Plan
+    $dates = [Collections.Generic.List[string]]::new()
+    $seen = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+    foreach ($text in (@($Plan.date) + @($Plan.copiedFrom.dates))) {
+        if ($text -and $seen.Add($text)) { $dates.Add($text) }
+    }
+    Set-WtField $copy 'copiedFrom' ([pscustomobject]@{ id = $Plan.id; dates = $dates.ToArray() })
+    Set-WtField $copy 'id' (New-WtId)
+    Set-WtField $copy 'created' $At
+    Set-WtField $copy 'updated' $At
+    Set-WtField $copy 'rev' 0
+    Set-WtField $copy 'deleted' $null
+    Set-WtField $copy 'date' $null
+    Set-WtField $copy.fields 'number' '[   ]'
+    Set-WtField $copy 'allowed' @()
+    Set-WtField $copy 'builds' @()
+    $copy
+}
+
+function Test-WtWorkplanTextValue($Value) { $null -eq $Value -or $Value -is [string] }
+
+function Get-WtWorkplanProblem($Item) {
+    if ($Item.id -isnot [string] -or [string]::IsNullOrWhiteSpace($Item.id)) { return 'id가 없습니다' }
+    $problem = Get-WtRecordProblem $Item
+    if ($problem) { return $problem }
+    if ((Get-WtItemRevision $Item) -lt 0) { return 'rev는 0 이상 정수여야 합니다' }
+    foreach ($name in 'created', 'updated') {
+        $at = Get-WtField $Item $name
+        if ($at -isnot [string] -or $null -eq (ConvertFrom-WtStamp $at)) { return "$name 시각을 읽지 못했습니다" }
+    }
+    if ($null -ne $Item.date -and ($Item.date -isnot [string] -or $null -eq (ConvertFrom-WtDateText $Item.date))) {
+        return '작업 일자를 읽지 못했습니다'
+    }
+    if (-not (Test-WtWorkplanTextValue $Item.title) -or -not (Test-WtRecordObject $Item.fields)) { return '제목 또는 기본 칸 모양이 틀렸습니다' }
+    foreach ($key in $script:fieldDefaults.Keys) {
+        if (-not (Test-WtWorkplanTextValue $Item.fields.$key)) { return "기본 칸 '$key'에는 글을 넣어야 합니다" }
+    }
+    if ($Item.steps -isnot [array] -or $Item.allowed -isnot [array] -or $Item.builds -isnot [array]) { return '단계 · 괜찮음 · 만든 문서는 목록이어야 합니다' }
+
+    $seen = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+    foreach ($step in $Item.steps) {
+        if (-not (Test-WtRecordObject $step) -or $step.id -isnot [string] -or -not $script:stepId.IsMatch($step.id) -or -not $seen.Add($step.id)) {
+            return '단계의 id 모양이 틀렸거나 겹칩니다'
+        }
+        if ($step.phase -isnot [string] -or $step.lines -isnot [array]) { return '단계 구간 또는 줄 목록 모양이 틀렸습니다' }
+        foreach ($key in 'time', 'title', 'who') {
+            if (-not (Test-WtWorkplanTextValue $step.$key)) { return "단계의 '$key' 칸에는 글을 넣어야 합니다" }
+        }
+        foreach ($line in $step.lines) {
+            if (-not (Test-WtRecordObject $line) -or -not (Test-WtWorkplanTextValue $line.text)) { return '단계 줄의 모양이 틀렸습니다' }
+            $hasCommand = if ($line -is [Collections.IDictionary]) { $line.Contains('command') } else { $null -ne $line.PSObject.Properties['command'] }
+            if ($hasCommand -and $line.command -isnot [bool]) { return '줄의 명령 표시는 참 또는 거짓이어야 합니다' }
+        }
+    }
+    $source = $Item.copiedFrom
+    if ($null -ne $source) {
+        if (-not (Test-WtRecordObject $source) -or $source.id -isnot [string] -or -not $source.id -or $source.dates -isnot [array]) {
+            return '복사한 계획서 정보의 모양이 틀렸습니다'
+        }
+        foreach ($text in $source.dates) {
+            if ($text -isnot [string] -or $null -eq (ConvertFrom-WtDateText $text)) { return '복사한 계획서 날짜를 읽지 못했습니다' }
+        }
+    }
+    foreach ($allowed in $Item.allowed) {
+        if (-not (Test-WtRecordObject $allowed) -or $allowed.check -isnot [string] -or
+            -not (Test-WtWorkplanTextValue $allowed.step) -or $allowed.field -isnot [string] -or
+            $allowed.text -isnot [string] -or $allowed.match -isnot [string]) { return '괜찮음 기록의 모양이 틀렸습니다' }
+    }
+    foreach ($build in $Item.builds) {
+        if (-not (Test-WtRecordObject $build) -or $build.path -isnot [string] -or
+            $build.at -isnot [string] -or $null -eq (ConvertFrom-WtStamp $build.at) -or
+            $null -eq (ConvertFrom-WtWhole $build.n 1 ([long]::MaxValue))) { return '만든 문서 기록의 모양이 틀렸습니다' }
+    }
+    ''
+}
+
+function Read-WtWorkplanItem($Item) {
+    $entry = [pscustomobject]@{ Id = ''; Item = $Item; State = 'broken'; Problem = '항목 모양이 틀렸습니다' }
+    if (-not (Test-WtRecordObject $Item)) { return $entry }
+    if ($Item.id -is [string]) { $entry.Id = $Item.id }
+    if (Test-WtDeleted $Item) { $entry.State = 'deleted'; $entry.Problem = ''; return $entry }
+
+    # 모르는 값은 날짜 등 다른 칸에 문제가 있어도 더 새 판에서 읽게 그대로 둔다.
+    $kind = $Item.fields.kind
+    if ($kind -is [string] -and $kind -cnotin '', '정기', '긴급', '기타') {
+        $entry.State = 'readonly'; $entry.Problem = "새 버전의 작업 구분입니다: '$kind'"; return $entry
+    }
+    if ($Item.steps -is [array]) {
+        foreach ($step in $Item.steps) {
+            if ($step.phase -is [string] -and $step.phase -cnotin $script:phases) {
+                $entry.State = 'readonly'; $entry.Problem = "새 버전의 단계 구간입니다: '$($step.phase)'"; return $entry
+            }
+        }
+    }
+    $entry.Problem = Get-WtWorkplanProblem $Item
+    if (-not $entry.Problem) { $entry.State = 'ok' }
+    $entry
+}
+
+function Get-WtWorkplanStore {
+    $store = Open-WtStore -Name 'workplans' -Schema 1
+    $seen = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+    $entries = @(foreach ($item in $store.Items) {
+        $entry = Read-WtWorkplanItem $item
+        if ($entry.Id -and -not $seen.Add($entry.Id) -and $entry.State -ne 'deleted') {
+            $entry.State = 'broken'
+            $entry.Problem = "id가 앞 항목과 겹칩니다: '$($entry.Id)'"
+        }
+        $entry
+    })
+    [pscustomobject]@{ Store = $store; Items = $store.Items; Entries = $entries; Error = $store.Error }
+}
+
+function Get-WtWorkplanStoreIndex($Store, [string]$Id) {
+    if ($Store.Name -cne 'workplans' -or $Store.Schema -ne 1) { throw '작업계획서 저장소 핸들이 아닙니다.' }
+    if ($Store.State -notin 'ok', 'missing') { throw "workplans.json은 읽지 못해서 저장하지 않습니다. ($($Store.Error))" }
+    if ([string]::IsNullOrWhiteSpace($Id)) { throw '계획서 id가 없습니다.' }
+    $index = -1
+    for ($i = 0; $i -lt $Store.Items.Count; $i++) {
+        $item = $Store.Items[$i]
+        if ((Test-WtRecordObject $item) -and $item.id -is [string] -and [string]::Equals($item.id, $Id, [StringComparison]::Ordinal)) {
+            if ($index -ge 0) { throw 'id가 겹쳐 편집할 계획서를 정할 수 없습니다.' }
+            $index = $i
+        }
+    }
+    $index
+}
+
+function Save-WtWorkplan($Store, $Plan, [Parameter(Mandatory)][string]$At) {
+    $now = Assert-WtWorkplanStamp $At
+    $index = Get-WtWorkplanStoreIndex $Store $Plan.id
+    $items = $Store.Items.Clone()
+    $copy = Copy-WtItem $Plan
+    if ($index -ge 0) {
+        $old = Read-WtWorkplanItem $items[$index]
+        if ($old.State -ne 'ok') { throw '읽기 전용 · 깨진 · 지운 계획서는 저장할 수 없습니다.' }
+        Set-WtField $copy 'created' $old.Item.created
+        Set-WtField $copy 'rev' (Get-WtItemRevision $old.Item)
+        Set-WtItemEdited $copy $At
+        $items[$index] = $copy
+    } else {
+        Set-WtField $copy 'rev' 0
+        $items += , $copy
+    }
+    $entry = Read-WtWorkplanItem $copy
+    if ($entry.State -ne 'ok') { throw "저장할 계획서를 확인하세요. $($entry.Problem)" }
+    Save-WtStore -Store $Store -Items @(Compress-WtDeletedItems $items -Now $now)
+}
+
+function Remove-WtWorkplan($Store, [string]$Id, [Parameter(Mandatory)][string]$At) {
+    $now = Assert-WtWorkplanStamp $At
+    $index = Get-WtWorkplanStoreIndex $Store $Id
+    if ($index -lt 0) { throw '지울 계획서가 없습니다.' }
+    $items = $Store.Items.Clone()
+    $entry = Read-WtWorkplanItem $items[$index]
+    if ($entry.State -ne 'ok') { throw '읽기 전용 · 깨진 · 지운 계획서는 지울 수 없습니다.' }
+    $copy = Copy-WtItem $entry.Item
+    $reason = Set-WtRecordDeleted $copy $true $At
+    if ($reason) { throw $reason }
+    $items[$index] = $copy
+    Save-WtStore -Store $Store -Items @(Compress-WtDeletedItems $items -Now $now)
+}
+
+# 지운 것을 실행 취소한다. 내용이 비워진(90일 지난) 항목은 되살리지 않는다
+function Restore-WtWorkplan($Store, [string]$Id, [Parameter(Mandatory)][string]$At) {
+    $now = Assert-WtWorkplanStamp $At
+    $index = Get-WtWorkplanStoreIndex $Store $Id
+    if ($index -lt 0 -or -not (Test-WtDeleted $Store.Items[$index])) { throw '되살릴 계획서가 없습니다.' }
+    $items = $Store.Items.Clone()
+    $copy = Copy-WtItem $items[$index]
+    $reason = Set-WtRecordDeleted $copy $false $At
+    if ($reason) { throw $reason }
+    $entry = Read-WtWorkplanItem $copy
+    if ($entry.State -ne 'ok') { throw "되살릴 수 없는 계획서입니다. $($entry.Problem)" }
+    $items[$index] = $copy
+    Save-WtStore -Store $Store -Items @(Compress-WtDeletedItems $items -Now $now)
+}
+
+function Get-WtWorkplanGroup($Plan, [Parameter(Mandatory)][datetime]$Today) {
+    $date = ConvertFrom-WtDateText $Plan.date
+    if ($null -ne $date -and $date -lt $Today.Date -and $Plan.builds.Count -gt 0) { 'past' } else { 'upcoming' }
+}
+
+# ---- 단계와 자리표 ----------------------------------------------------------------------------
+
+function Get-WtWorkplanNumbers($Plan) {
+    $numbers = [Collections.Generic.Dictionary[string, int]]::new([StringComparer]::Ordinal)
+    for ($i = 0; $i -lt $Plan.steps.Count; $i++) { $numbers.Add($Plan.steps[$i].id, $i + 1) }
+    $numbers
+}
+
+function Get-WtWorkplanStepIndex($Plan, [string]$Id) {
+    for ($i = 0; $i -lt $Plan.steps.Count; $i++) {
+        if ($Plan.steps[$i].id -ceq $Id) { return $i }
+    }
+    -1
+}
+
+# 저장한 줄을 화면 순서로 돌려준다. 검사와 번호가 바뀐 참조 수를 셀 때 함께 쓴다.
+function Get-WtWorkplanLines($Plan) {
+    $text = [string]$Plan.title
+    if ($text.Length) {
+        $lines = $text.Split("`n")
+        for ($i = 0; $i -lt $lines.Length; $i++) { @{ Step = $null; Field = 'title'; Line = $i; Text = $lines[$i] } }
+    }
+    foreach ($field in $script:fieldDefaults.Keys) {
+        $text = [string]$Plan.fields.$field
+        if (-not $text.Length) { continue }
+        $lines = $text.Split("`n")
+        for ($i = 0; $i -lt $lines.Length; $i++) { @{ Step = $null; Field = $field; Line = $i; Text = $lines[$i] } }
+    }
+    foreach ($step in $Plan.steps) {
+        foreach ($field in 'time', 'title', 'lines', 'who') {
+            if ($field -eq 'lines') {
+                for ($i = 0; $i -lt $step.lines.Count; $i++) {
+                    @{ Step = $step.id; Field = $field; Line = $i; Text = [string]$step.lines[$i].text }
+                }
+                continue
+            }
+            $text = [string]$step.$field
+            if (-not $text.Length) { continue }
+            $lines = $text.Split("`n")
+            for ($i = 0; $i -lt $lines.Length; $i++) { @{ Step = $step.id; Field = $field; Line = $i; Text = $lines[$i] } }
+        }
+    }
+}
+
+function Get-WtWorkplanStepResult($Before, $After) {
+    $old = Get-WtWorkplanNumbers $Before
+    $new = Get-WtWorkplanNumbers $After
+    $shifted = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+    foreach ($id in $new.Keys) {
+        if ($old.ContainsKey($id) -and $old[$id] -ne $new[$id]) { [void]$shifted.Add($id) }
+    }
+    $refs = 0
+    if ($shifted.Count) {
+        foreach ($row in (Get-WtWorkplanLines $After)) {
+            if (($null -eq $row.Step -and $row.Field -eq 'title') -or $row.Field -eq 'who') { continue }
+            foreach ($match in $script:stepTokens.Matches($row.Text)) {
+                if ($shifted.Contains($match.Groups[1].Value)) { $refs++ }
+            }
+        }
+    }
+    [pscustomobject]@{ Plan = $After; Shifted = $shifted.Count; Refs = $refs }
+}
+
+function Add-WtWorkplanStep($Plan, [int]$Index = $Plan.steps.Count) {
+    $count = $Plan.steps.Count
+    if ($Index -lt 0 -or $Index -gt $count) { throw '단계를 넣을 자리가 범위 밖입니다.' }
+    $copy = Copy-WtItem $Plan
+    $numbers = Get-WtWorkplanNumbers $Plan
+    do { $id = (New-WtId).Substring(0, 6) } while ($numbers.ContainsKey($id))
+    $phase = if ($count -eq 0) { '작업' } else { $Plan.steps[[Math]::Max(0, $Index - 1)].phase }
+    $steps = [Collections.Generic.List[object]]::new([object[]]$copy.steps)
+    $steps.Insert($Index, [pscustomobject][ordered]@{ id = $id; phase = $phase; time = ''; title = ''; lines = @(); who = '' })
+    $copy.steps = $steps.ToArray()
+    Get-WtWorkplanStepResult $Plan $copy
+}
+
+function Move-WtWorkplanStep($Plan, [string]$Id, [Parameter(Mandatory)][int]$Index) {
+    $from = Get-WtWorkplanStepIndex $Plan $Id
+    if ($from -lt 0 -or $Index -lt 0 -or $Index -ge $Plan.steps.Count) { throw '옮길 단계 또는 옮길 자리가 없습니다.' }
+    $copy = Copy-WtItem $Plan
+    $steps = [Collections.Generic.List[object]]::new([object[]]$copy.steps)
+    $step = $steps[$from]
+    $steps.RemoveAt($from)
+    $steps.Insert($Index, $step)
+    $copy.steps = $steps.ToArray()
+    Get-WtWorkplanStepResult $Plan $copy
+}
+
+function Remove-WtWorkplanStep($Plan, [string]$Id) {
+    $index = Get-WtWorkplanStepIndex $Plan $Id
+    if ($index -lt 0) { throw '지울 단계가 없습니다.' }
+    $copy = Copy-WtItem $Plan
+    $steps = [Collections.Generic.List[object]]::new([object[]]$copy.steps)
+    $steps.RemoveAt($index)
+    $copy.steps = $steps.ToArray()
+    Get-WtWorkplanStepResult $Plan $copy
+}
+
+function Split-WtWorkplanText([string]$Text, $Plan) {
+    $numbers = Get-WtWorkplanNumbers $Plan
+    $date = ConvertFrom-WtDateText $Plan.date
+    $at = 0
+    foreach ($match in $script:pieces.Matches($Text)) {
+        if ($match.Index -gt $at) {
+            $plain = $Text.Substring($at, $match.Index - $at)
+            [pscustomobject]@{ Kind = 'text'; Text = $plain; Raw = $plain }
+        }
+        $raw = $match.Value
+        $kind, $visible = if ($match.Groups['blank'].Success) { 'blank', $raw }
+        elseif ($match.Groups['site'].Success) { 'site', '[      ]' }
+        elseif ($match.Groups['stepId'].Success) {
+            $id = $match.Groups['stepId'].Value
+            if ($numbers.ContainsKey($id)) { 'step', "$($numbers[$id])단계" } else { 'missing', '[없는 단계]' }
+        } elseif ($null -eq $date) { 'missing', '[작업 일자]' }
+        else {
+            'date'
+            switch ($match.Groups['dateToken'].Value) {
+                '작업일' { $date.ToString('yyyy-MM-dd', $script:inv) }
+                '작업일8' { $date.ToString('yyyyMMdd', $script:inv) }
+                '작업년' { $date.ToString('yyyy', $script:inv) }
+                '작업월일' { $date.ToString('M월 d일', $script:inv) }
+                '요일' { $script:weekdays[[int]$date.DayOfWeek] }
+            }
+        }
+        [pscustomobject]@{ Kind = $kind; Text = $visible; Raw = $raw }
+        $at = $match.Index + $match.Length
+    }
+    if ($at -lt $Text.Length) {
+        $plain = $Text.Substring($at)
+        [pscustomobject]@{ Kind = 'text'; Text = $plain; Raw = $plain }
+    }
+}
+
+function Test-WtWorkplanCommand($Line) {
+    if ($Line.command -is [bool]) { return $Line.command }
+    $text = if ($Line -is [string]) { $Line } else { [string]$Line.text }
+    $rest = $script:pieces.Replace($text, ' ')
+    $script:commandContent.IsMatch($rest) -and -not $script:hangul.IsMatch($rest)
+}
+
+function Remove-WtWorkplanRedundantCommand($Line) {
+    if ($Line.command -is [bool] -and $Line.command -eq (Test-WtWorkplanCommand ([string]$Line.text))) {
+        $Line.PSObject.Properties.Remove('command')
+    }
+}
+
+# ---- 편집 칸 ----------------------------------------------------------------------------------
+
+function ConvertTo-WtWorkplanEdit {
+    [CmdletBinding(DefaultParameterSetName = 'Text')]
+    param(
+        [Parameter(Position = 0)]$Plan,
+        [Parameter(ParameterSetName = 'Text', Position = 1)][string]$Text,
+        [Parameter(Mandatory, ParameterSetName = 'Lines')][AllowEmptyCollection()][object[]]$Lines
+    )
+    $isLines = $PSCmdlet.ParameterSetName -eq 'Lines'
+    $original = @()
+    if ($isLines) {
+        $original = @(Copy-WtItem $Lines)
+        $Text = ($original.text -join "`n")
+    }
+    $numbers = Get-WtWorkplanNumbers $Plan
+    $visible = $script:stepTokens.Replace($Text, {
+        param($match)
+        $id = $match.Groups[1].Value
+        if ($numbers.ContainsKey($id)) { "{$($numbers[$id])단계}" } else { "{없는 단계:$id}" }
+    })
+    $ids = @(foreach ($step in $Plan.steps) { $step.id })
+    [pscustomobject]@{ Text = $visible; Ids = $ids; Lines = $original; IsLines = $isLines }
+}
+
+function ConvertFrom-WtWorkplanEdit($Edit, [string]$Text) {
+    $Text = $Text.Replace("`r`n", "`n").Replace("`r", "`n")   # WPF 입력 칸은 줄을 CR LF로 나눈다
+    $saved = $script:editTokens.Replace($Text, {
+        param($match)
+        if ($match.Groups['draftId'].Success) { return "{단계:$($match.Groups['draftId'].Value)}" }
+        $number = 0
+        if ([int]::TryParse($match.Groups['draftNumber'].Value, [ref]$number) -and $number -gt 0 -and $number -le $Edit.Ids.Count) {
+            return "{단계:$($Edit.Ids[$number - 1])}"
+        }
+        $match.Value
+    })
+    if (-not $Edit.IsLines) { return $saved }
+    if (-not $saved.Length) { return , @() }
+
+    # 같은 글이 되풀이돼도 앞 줄의 명령 표시와 모르는 칸부터 한 번씩 잇는다.
+    $byText = [Collections.Generic.Dictionary[string, Collections.Generic.Queue[object]]]::new([StringComparer]::Ordinal)
+    foreach ($line in $Edit.Lines) {
+        $key = [string]$line.text
+        if (-not $byText.ContainsKey($key)) { $byText.Add($key, [Collections.Generic.Queue[object]]::new()) }
+        $byText[$key].Enqueue($line)
+    }
+    $result = @(foreach ($textLine in $saved.Split("`n")) {
+        if ($byText.ContainsKey($textLine) -and $byText[$textLine].Count) {
+            $line = Copy-WtItem ($byText[$textLine].Dequeue())
+            Remove-WtWorkplanRedundantCommand $line
+            $line
+        } else { [pscustomobject]@{ text = $textLine } }
+    })
+    , $result
+}
+
+# ---- 확인 --------------------------------------------------------------------------------------
+
+function Get-WtWorkplanAllowedKeys($Plan) {
+    $keys = [Collections.Generic.HashSet[ValueTuple[string, string, string, string, string]]]::new()
+    foreach ($allowed in $Plan.allowed) {
+        [void]$keys.Add([ValueTuple[string, string, string, string, string]]::new(
+            $allowed.check, $allowed.step, $allowed.field, $allowed.text, $allowed.match))
+    }
+    , $keys
+}
+
+function Find-WtWorkplanIssues($Plan, [Parameter(Mandatory)][datetime]$Today, [scriptblock]$IsDayOff, [string]$BadChars = '·→…–—') {
+    $buckets = @(foreach ($name in $script:checkNames) { , [Collections.Generic.List[object]]::new() })
+    $date = ConvertFrom-WtDateText $Plan.date
+    $todayDate = $Today.Date
+    $messages = @(
+        if ($null -eq $date) {
+            @{ Level = 'error'; Text = '작업 일자가 없습니다.' }
+        } else {
+            $days = ($date - $todayDate).Days
+            if ($days -lt 0 -and -not $Plan.builds.Count) { @{ Level = 'error'; Text = "작업 일자가 $(-$days)일 지났습니다." } }
+            if ($date.DayOfWeek -in 'Saturday', 'Sunday' -or ($IsDayOff -and (& $IsDayOff $date))) {
+                @{ Level = 'warning'; Text = '작업 일자가 쉬는 날입니다.' }
+            }
+            if ($days -gt 90) { @{ Level = 'warning'; Text = "작업 일자가 ${days}일 뒤입니다." } }
+        }
+    )
+    foreach ($message in $messages) {
+        $buckets[0].Add([pscustomobject]@{ Check = $script:checkNames[0]; Level = $message.Level; Step = $null; Field = 'date'
+            Line = $null; Start = $null; Length = 0; Match = [string]$Plan.date; Text = $message.Text })
+    }
+
+    $history = [Collections.Generic.HashSet[datetime]]::new()
+    $historyDays = [Collections.Generic.HashSet[int]]::new()
+    foreach ($old in $Plan.copiedFrom.dates) {
+        $oldDate = ConvertFrom-WtDateText $old
+        if ($null -eq $oldDate) { continue }
+        [void]$history.Add($oldDate)
+        [void]$historyDays.Add($oldDate.Month * 100 + $oldDate.Day)
+    }
+    $allowedKeys = Get-WtWorkplanAllowedKeys $Plan
+    $numbers = Get-WtWorkplanNumbers $Plan
+    $chars = [Collections.Generic.List[char]]::new()
+    $pairs = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+    for ($i = 0; $i -lt $BadChars.Length; $i++) {
+        $chars.Add($BadChars[$i])
+        if ([char]::IsSurrogatePair($BadChars, $i)) { [void]$pairs.Add($BadChars.Substring($i, 2)); $i++ }
+    }
+    $symbols = $chars.ToArray()
+
+    foreach ($row in (Get-WtWorkplanLines $Plan)) {
+        $text = $row.Text
+        if (-not $text.Length) { continue }
+        foreach ($match in $script:scan.Matches($text)) {
+            $groups = $match.Groups
+            $check = -1
+            $length = $match.Length
+            $start = $match.Index
+            $weekday = $groups['weekday']
+            $weekdayDate = $null
+            if ($groups['dateToken'].Success) {
+                $weekdayDate = $date
+            } elseif ($groups['literal'].Success) {
+                $hasYear = $groups['year'].Success
+                $month = [int]$groups['month'].Value
+                $day = [int]$groups['day'].Value
+                $year = if ($hasYear) { [int]$groups['year'].Value } else { 2000 }
+                if ($year -lt 1 -or $month -lt 1 -or $month -gt 12 -or $day -lt 1 -or $day -gt [datetime]::DaysInMonth($year, $month)) { continue }
+
+                if ($hasYear) {
+                    $literalDate = [datetime]::new($year, $month, $day)
+                    $same = $null -ne $date -and $literalDate -eq $date
+                    $wasCopied = $history.Contains($literalDate)
+                    $weekdayDate = $literalDate
+                } else {
+                    $same = $null -ne $date -and $month -eq $date.Month -and $day -eq $date.Day
+                    $wasCopied = $historyDays.Contains($month * 100 + $day)
+                    if ($weekday.Success -and $null -ne $date -and $day -le [datetime]::DaysInMonth($date.Year, $month)) {
+                        $weekdayDate = [datetime]::new($date.Year, $month, $day)
+                    }
+                }
+                if ($same) { $check = 2 } elseif ($wasCopied) { $check = 3 } elseif ($null -ne $date) { $check = 4 }
+                if ($weekday.Success) { $length = $groups['weekdaySuffix'].Index + $groups['weekdaySuffix'].Length - $start }
+            } elseif ($groups['stepId'].Success) {
+                if (-not $numbers.ContainsKey($groups['stepId'].Value)) { $check = 5 }
+            } elseif ($groups['draftNumber'].Success) {
+                $number = 0
+                if (-not [int]::TryParse($groups['draftNumber'].Value, [ref]$number) -or $number -lt 1 -or $number -gt $numbers.Count) { $check = 5 }
+            } elseif ($groups['number'].Success) { $check = 6 }
+            elseif ($groups['blank'].Success) { $check = 7 }
+
+            if ($weekday.Success -and $null -ne $weekdayDate -and $weekday.Value -cne $script:weekdays[[int]$weekdayDate.DayOfWeek]) {
+                $suffix = $groups['weekdaySuffix']
+                $buckets[1].Add([pscustomobject]@{ Check = $script:checkNames[1]; Level = 'error'; Step = $row.Step; Field = $row.Field
+                    Line = $row.Line; Start = $suffix.Index; Length = $suffix.Length; Match = $suffix.Value; Text = $text })
+            }
+            if ($check -lt 0) { continue }
+            $raw = $text.Substring($start, $length)
+            $name = $script:checkNames[$check]
+            if ($allowedKeys.Count -and $name -cin $script:allowable -and
+                $allowedKeys.Contains([ValueTuple[string, string, string, string, string]]::new($name, $row.Step, $row.Field, $text, $raw))) { continue }
+            $level = if ($check -eq 3 -or $check -eq 5) { 'error' } else { 'warning' }
+            $buckets[$check].Add([pscustomobject]@{ Check = $name; Level = $level; Step = $row.Step; Field = $row.Field
+                Line = $row.Line; Start = $start; Length = $length; Match = $raw; Text = $text })
+        }
+
+        if (-not $symbols.Length) { continue }
+        $start = $text.IndexOfAny($symbols)
+        if ($start -lt 0) { continue }
+        $tokens = $script:tokens.Matches($text)
+        $tokenIndex = 0
+        while ($start -ge 0) {
+            while ($tokenIndex -lt $tokens.Count -and $tokens[$tokenIndex].Index + $tokens[$tokenIndex].Length -le $start) { $tokenIndex++ }
+            if ($tokenIndex -lt $tokens.Count -and $tokens[$tokenIndex].Index -le $start) {
+                $start = $text.IndexOfAny($symbols, $tokens[$tokenIndex].Index + $tokens[$tokenIndex].Length)
+                continue
+            }
+            $length = 1
+            if ([char]::IsSurrogatePair($text, $start)) { $length = 2 }
+            $raw = $text.Substring($start, $length)
+            if (($length -eq 1 -and -not [char]::IsSurrogate($text[$start])) -or ($length -eq 2 -and $pairs.Contains($raw))) {
+                $name = $script:checkNames[8]
+                if (-not $allowedKeys.Count -or -not $allowedKeys.Contains([ValueTuple[string, string, string, string, string]]::new(
+                    $name, $row.Step, $row.Field, $text, $raw))) {
+                    $buckets[8].Add([pscustomobject]@{ Check = $name; Level = 'warning'; Step = $row.Step; Field = $row.Field
+                        Line = $row.Line; Start = $start; Length = $length; Match = $raw; Text = $text })
+                }
+            }
+            $start = $text.IndexOfAny($symbols, $start + $length)
+        }
+    }
+    foreach ($bucket in $buckets) { foreach ($issue in $bucket) { $issue } }
+}
+
+function Set-WtWorkplanAllowed($Plan, [object[]]$Issue) {
+    $copy = Copy-WtItem $Plan
+    $keys = Get-WtWorkplanAllowedKeys $copy
+    $new = @(foreach ($one in $Issue) {
+        if ($one.Check -cnotin $script:allowable) { continue }
+        if ($keys.Add([ValueTuple[string, string, string, string, string]]::new($one.Check, $one.Step, $one.Field, $one.Text, $one.Match))) {
+            [pscustomobject][ordered]@{ check = $one.Check; step = $one.Step; field = $one.Field; text = $one.Text; match = $one.Match }
+        }
+    })
+    $copy.allowed += $new
+    $copy
+}
+
+function Get-WtWorkplanReplacement($Issue, [string[]]$Ids) {
+    $raw = [string]$Issue.Match
+    $match = $script:scan.Match($raw)
+    if (-not $match.Success -or $match.Index -ne 0) { return }
+    $groups = $match.Groups
+    if ($Issue.Check -ceq '글로 적은 단계 번호') {
+        if ($groups['number'].Success -and $match.Length -eq $raw.Length) {
+            $number = [int]$groups['number'].Value
+            if ($number -gt 0 -and $number -le $Ids.Count) { "{단계:$($Ids[$number - 1])}" }
+        }
+        return
+    }
+    if (-not $groups['literal'].Success) { return }
+    $suffix = $groups['weekdaySuffix']
+    $end = if ($suffix.Success) { $suffix.Index + $suffix.Length } else { $match.Length }
+    if ($end -ne $raw.Length) { return }
+    $replacement = if ($groups['compact'].Success) { '{작업일8}' }
+    elseif ($groups['separated'].Success) { '{작업일}' }
+    elseif ($groups['koreanYear'].Success) { '{작업년}년 {작업월일}' }
+    else { '{작업월일}' }
+    if ($suffix.Success) {
+        if ($groups['shortSlash'].Success -or $suffix.Index -gt $match.Length) { $replacement += ' ' }
+        $replacement += '({요일})'
+    }
+    $replacement
+}
+
+function Convert-WtWorkplanIssue($Plan, [object[]]$Issue) {
+    $copy = Copy-WtItem $Plan
+    $steps = Get-WtWorkplanNumbers $copy
+    $ids = @(foreach ($step in $copy.steps) { $step.id })
+    $changed = 0
+    $grouped = $Issue | Where-Object {
+        $_.Check -cin '글로 적은 작업 일자', '지난 계획서 날짜', '글로 적은 단계 번호'
+    } | Group-Object -Property { "$($_.Step)/$($_.Field)/$($_.Line)" }
+    foreach ($group in $grouped) {
+        $first = $group.Group[0]
+        $field = $first.Field
+        $lineIndex = $first.Line
+        if ($null -eq $lineIndex -or $lineIndex -lt 0) { continue }
+        if ($first.Step) {
+            if (-not $steps.ContainsKey($first.Step) -or $field -cnotin 'time', 'title', 'lines') { continue }
+            $cell = $copy.steps[$steps[$first.Step] - 1]
+        } else {
+            if (-not $script:fieldDefaults.Contains($field)) { continue }
+            $cell = $copy.fields
+        }
+        if ($field -ceq 'lines') {
+            if ($lineIndex -ge $cell.lines.Count) { continue }
+            $cell = $cell.lines[$lineIndex]
+            $field = 'text'
+            $line = [string]$cell.text
+        } else {
+            $textLines = ([string]$cell.$field).Split("`n")
+            if ($lineIndex -ge $textLines.Length) { continue }
+            $line = $textLines[$lineIndex]
+        }
+        $before = $changed
+        foreach ($one in ($group.Group | Sort-Object -Property Start -Descending -Stable)) {
+            $start = $one.Start
+            $length = $one.Length
+            if ($null -eq $start -or $start -lt 0 -or $length -le 0 -or $start + $length -gt $line.Length -or
+                -not [string]::Equals($line.Substring($start, $length), $one.Match, [StringComparison]::Ordinal)) { continue }
+            $replacement = Get-WtWorkplanReplacement $one $ids
+            if (-not $replacement) { continue }
+            $line = $line.Remove($start, $length).Insert($start, $replacement)
+            $changed++
+        }
+        if ($changed -eq $before) { continue }
+        if ($field -ceq 'text') {
+            Set-WtField $cell $field $line
+            Remove-WtWorkplanRedundantCommand $cell
+        } else {
+            $textLines[$lineIndex] = $line
+            Set-WtField $cell $field ($textLines -join "`n")
+        }
+    }
+    [pscustomobject]@{ Plan = $copy; Changed = $changed }
+}
+
+function Get-WtWorkplanFileName($Plan, [string[]]$Existing) {
+    $date = ConvertFrom-WtDateText $Plan.date
+    if ($null -eq $date) { throw '파일 이름을 만들려면 작업 일자가 필요합니다.' }
+    $title = if ([string]::IsNullOrWhiteSpace($Plan.title)) { '제목없음' } else { $script:invalidFileChar.Replace($Plan.title, '_') }
+    $prefix = "작업계획서_${title}_$($date.ToString('yyyyMMdd', $script:inv))_v"
+    $max = 0L
+    foreach ($build in $Plan.builds) {
+        $n = ConvertFrom-WtWhole $build.n 1 ([long]::MaxValue)
+        if ($null -ne $n -and $n -gt $max) { $max = $n }
+    }
+    foreach ($name in $Existing) {
+        if (-not $name -or -not $name.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase)) { continue }
+        $match = $script:fileVersion.Match($name.Substring($prefix.Length))
+        $n = 0L
+        if ($match.Success -and [long]::TryParse($match.Groups[1].Value, [ref]$n) -and $n -gt $max) { $max = $n }
+    }
+    if ($max -eq [long]::MaxValue) { throw '다음 파일 판 번호를 만들 수 없습니다.' }
+    $n = $max + 1L
+    [pscustomobject]@{ Name = "$prefix$($n.ToString($script:inv)).docx"; N = $n }
+}
+
+Export-ModuleMember -Function New-WtWorkplan, Copy-WtWorkplan, Get-WtWorkplanStore, Save-WtWorkplan, Remove-WtWorkplan, Restore-WtWorkplan,
+    Get-WtWorkplanGroup, Get-WtWorkplanNumbers, Add-WtWorkplanStep, Move-WtWorkplanStep, Remove-WtWorkplanStep,
+    Split-WtWorkplanText, Test-WtWorkplanCommand, ConvertTo-WtWorkplanEdit, ConvertFrom-WtWorkplanEdit, Find-WtWorkplanIssues,
+    Set-WtWorkplanAllowed, Convert-WtWorkplanIssue, Get-WtWorkplanFileName

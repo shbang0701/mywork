@@ -1,0 +1,350 @@
+<#
+.SYNOPSIS
+    작업계획서의 형식 · 저장 · 단계 · 자리표 · 확인을 고정 자료로 검사한다.
+
+.DESCRIPTION
+    tests\Test-Core.ps1이 찾아서 돌린다. 혼자 돌려도 된다. 창을 띄우지 않는다.
+    저장은 임시 데이터 폴더의 실제 파일로 검사하고, 실제 데이터 폴더(문서\WorkTool)는 쓰지 않는다.
+    고정 시험 자료(fixtures\)는 더하기만 하고 고치지 않는다. 모두 가짜 값이다.
+
+.EXAMPLE
+    pwsh -NoProfile -File apps/WorkTool/wpf/addons/workflows/workplan/Test-Workplan.ps1
+#>
+#Requires -Version 7.0
+[CmdletBinding()]
+param()
+
+$ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot '../../../tests/TestKit.ps1')
+Import-WtTestCore
+Import-Module (Join-Path $PSScriptRoot 'WorkplanData.psm1') -Force -DisableNameChecking
+
+$fixtures = Join-Path $PSScriptRoot 'fixtures'
+$at = '2026-11-29T09:00:00+09:00'
+$later = '2026-11-29T09:00:01+09:00'
+$today = [datetime]::new(2026, 11, 29)
+$baseJson = [IO.File]::ReadAllText((Join-Path $fixtures 'workplans-v1.json'))
+$futureJson = [IO.File]::ReadAllText((Join-Path $fixtures 'workplans-v1-future.json'))
+$base = ($baseJson | ConvertFrom-Json -DateKind String).items[0]
+
+function Get-WtTestWorkplanJson($Item) { ConvertTo-Json -InputObject $Item -Depth 20 -Compress }
+function Assert-WtTestWorkplanThrows([string]$Name, [scriptblock]$Action, [string]$Message) {
+    $actual = ''
+    try { $null = & $Action } catch { $actual = $_.Exception.Message }
+    Assert-WtTest $Name ($actual -like "*$Message*") $actual
+}
+
+# ---- 새 계획서 · 자리표 · 명령 줄 --------------------------------------------------------------
+
+$new = New-WtWorkplan -Author '홍길동' -Owner '홍길동' -At $at
+Assert-WtTest '새 계획서: 기본값 · 시각 · 목록' (
+    $new.id -cmatch '^[a-f0-9]{12}$' -and $new.created -ceq $at -and $new.updated -ceq $at -and $new.rev -eq 0 -and
+    $null -eq $new.date -and $new.fields.author -ceq '홍길동' -and $new.fields.owner -ceq '홍길동' -and $new.fields.number -ceq '[   ]' -and
+    $new.fields.version -ceq 'v1.0' -and $new.steps -is [array] -and -not $new.steps.Count -and -not $new.builds.Count)
+$raw = '{작업일}{작업일8}{작업년}{작업월일}{요일}{단계:3f9a}{현장}'
+$pieces = @(Split-WtWorkplanText $raw $base)
+Assert-WtTest '자리표 일곱 가지: 값 · 종류 · 원문' (
+    ($pieces.Kind -join ',') -ceq 'date,date,date,date,date,step,site' -and ($pieces.Raw -join '') -ceq $raw -and
+    ($pieces.Text -join '|') -ceq '2026-12-04|20261204|2026|12월 4일|금|1단계|[      ]')
+$shell = 'awk ''{print $1}'' ${VAR} {1..3} {작업} ${요일} {{현장}}'
+$pieces = @(Split-WtWorkplanText "$shell [   ] [] [다른 위치]" $base)
+Assert-WtTest '중괄호 명령을 보존하고 공백이 있는 대괄호만 빈칸으로 본다' (
+    ($pieces.Kind -join ',') -ceq 'text,blank,text' -and $pieces[0].Raw -ceq "$shell " -and $pieces[2].Text -ceq ' [] [다른 위치]')
+$withoutDate = Copy-WtItem $new
+$withoutDate.fields.target = '{작업일} {작업월일} ({요일}) 2026-12-04 (월) 12/4 (월)'
+$pieces = @(Split-WtWorkplanText $raw $withoutDate)
+$missing = @(Find-WtWorkplanIssues $withoutDate -Today $today | Where-Object Check -ne '빈칸')
+Assert-WtTest '작업 일자가 없으면 날짜 자리표는 같은 안내로 보이고 일자 오류 하나를 낸다' (
+    @($pieces | Where-Object { $_.Kind -eq 'missing' -and $_.Text -ceq '[작업 일자]' }).Count -eq 5 -and
+    ($missing.Check -join ',') -ceq '작업 일자,요일' -and $missing[1].Match -ceq '(월)' -and $missing[0].Level -ceq 'error' -and
+    $null -eq $missing[0].Step -and $null -eq $missing[0].Line -and $missing[0].Field -ceq 'date')
+Assert-WtTest '명령 판정: 비거나 자리표와 빈칸만 있으면 글' (
+    -not (Test-WtWorkplanCommand '') -and -not (Test-WtWorkplanCommand '  {작업일}{단계:3f9a} [ ] {현장}') -and
+    (Test-WtWorkplanCommand 'awk ''{print $1}'' ${VAR} {1..3}'))
+Assert-WtTest '명령 판정: 한글을 가려내고 참과 거짓 뒤집기를 따른다' (
+    -not (Test-WtWorkplanCommand 'echo 점검') -and -not (Test-WtWorkplanCommand 'echo ㄱ') -and
+    (Test-WtWorkplanCommand $base.steps[0].lines[1]) -and -not (Test-WtWorkplanCommand $base.steps[0].lines[2]))
+
+# ---- 날짜와 확인 순서 --------------------------------------------------------------------------
+
+$plan = Copy-WtItem $base
+$plan.fields.target = '20261204 | 2026-12-04 | 2026.12.4 | 2026/12/04 | 2026년12월 4일 | 12월4일 | 12/4 (금요일)'
+$plan.fields.reason = '20261340 19721770 a20261204F 9920261204 2026120499 12/4 1/2 2026.12/04 2025년2월29일 13/4 (금)'
+$dates = @(Find-WtWorkplanIssues $plan -Today $today | Where-Object Check -like '*날짜*')
+$written = @(Find-WtWorkplanIssues $plan -Today $today | Where-Object Check -eq '글로 적은 작업 일자')
+Assert-WtTest '날짜 다섯 꼴: 같은 구분자 · 긴 날짜 우선 · 요일이 붙은 짧은 날짜' (
+    $written.Count -eq 7 -and ($written.Match -join ' | ') -ceq $plan.fields.target)
+Assert-WtTest '없는 날짜와 숫자 · 16진 일련번호 · 요일 없는 분수는 건너뛴다' (-not $dates.Count -and $written.Field -cnotcontains 'reason')
+
+$plan = Copy-WtItem $base
+$plan.copiedFrom = [pscustomobject]@{ id = 'c1b2c3d4e5f6'; dates = @('2026-12-04', '2025-09-04') }
+$plan.title = '😀 2026-12-04 (목요일)'
+$plan.fields.time = '{작업일} (수)'
+$plan.fields.target = "점검`n09월 04일 2025-09-04 2026-09-04 2026.12.4"
+$plan.steps[0].time = '2026-12-04'
+$plan.steps[0].title = '2026-12-04'
+$plan.steps[0].lines[0].text = 'echo 2026-12-04'
+$plan.steps[0].who = '홍길동 2026-12-04'
+$issues = @(Find-WtWorkplanIssues $plan -Today $today)
+$weekday = @($issues | Where-Object Check -eq '요일')
+$prior = @($issues | Where-Object Check -eq '지난 계획서 날짜')
+$other = @($issues | Where-Object Check -eq '다른 날짜')
+$same = @($issues | Where-Object Check -eq '글로 적은 작업 일자')
+Assert-WtTest '요일 오류: 일반 날짜와 날짜 자리표 바로 뒤의 괄호를 찾는다' (
+    ($weekday.Match -join ',') -ceq '(목요일),(수)' -and $weekday[0].Start -eq 14 -and $weekday[0].Length -eq 5 -and
+    $weekday[1].Field -ceq 'time' -and $weekday[1].Start -eq 6)
+Assert-WtTest '날짜 하나는 세 확인 중 처음 맞는 하나에만 걸린다' (
+    ($prior.Match -join ',') -ceq '09월 04일,2025-09-04' -and ($other.Match -join ',') -ceq '2026-09-04' -and $same.Count -eq 6)
+Assert-WtTest '결과 순서: 확인 · 표지 · 단계 칸과 저장한 줄의 UTF-16 자리' (
+    $issues[0].Check -ceq '요일' -and $issues[2].Check -ceq '글로 적은 작업 일자' -and
+    ($same.Field -join ',') -ceq 'title,target,time,title,lines,who' -and $same[0].Start -eq 3 -and
+    $same[1].Line -eq 1 -and $same[1].Text -ceq $plan.fields.target.Split("`n")[1] -and $same[4].Line -eq 0 -and
+    $same[4].Step -ceq '3f9a' -and $prior[0].Level -ceq 'error' -and $other[0].Level -ceq 'warning')
+
+$parent = Copy-WtWorkplan $plan -At $later
+$parent.date = '2026-10-05'
+$parent.fields.number = '1234'
+$parent.fields.target = 'echo 2025-09-04 2026-12-04 2026-10-05'
+$parent.allowed = @([pscustomobject]@{ check = '다른 날짜'; field = 'time'; text = '점검'; step = $null; match = '점검' })
+$parent.builds = $base.builds
+$child = Copy-WtWorkplan $parent -At $at
+$prior = @(Find-WtWorkplanIssues $child -Today $today | Where-Object Check -eq '지난 계획서 날짜')
+Assert-WtTest '복사의 복사: 할아버지의 일자까지 중복 없이 찾고 새 항목의 기록을 비운다' (
+    ($child.copiedFrom.dates -join ',') -ceq '2026-10-05,2026-12-04,2025-09-04' -and $child.copiedFrom.id -ceq $parent.id -and
+    ($prior.Match -join ',') -ceq '2026-12-04 (목요일),2025-09-04,2026-12-04,2026-10-05,2026-12-04,2026-12-04,2026-12-04,2026-12-04' -and
+    $child.id -cne $parent.id -and $child.fields.number -ceq '[   ]' -and $null -eq $child.date -and $child.rev -eq 0 -and
+    $child.steps[0].id -ceq $parent.steps[0].id -and -not $child.allowed.Count -and -not $child.builds.Count)
+
+$plan = Copy-WtItem $new
+$plan.fields.time = '{작업일} (금)'
+$plan.date = '2026-09-04'
+$dateIssue = @(Find-WtWorkplanIssues $plan -Today $today | Where-Object Check -in '작업 일자', '요일')
+$plan.date = '2026-12-04'
+$corrected = @(Find-WtWorkplanIssues $plan -Today $today | Where-Object Check -in '작업 일자', '요일')
+Assert-WtTest '두 날짜가 금요일이어도 9월 날짜는 지난 날짜로 잡는다' (
+    $dateIssue.Count -eq 1 -and $dateIssue[0].Check -ceq '작업 일자' -and $dateIssue[0].Text -like '*86일*' -and -not $corrected.Count)
+$past = Copy-WtItem $base
+$past.date = '2026-09-04'
+Assert-WtTest '분류: docx를 만든 지난 일정은 past, 일자 없음과 오늘은 upcoming' (
+    (Get-WtWorkplanGroup $past -Today $today) -ceq 'past' -and
+    (Get-WtWorkplanGroup $base -Today ([datetime]::new(2026, 12, 4))) -ceq 'upcoming' -and
+    (Get-WtWorkplanGroup $new -Today $today) -ceq 'upcoming' -and
+    -not @(Find-WtWorkplanIssues $past -Today $today | Where-Object Check -eq '작업 일자').Count)
+$plan.date = '2026-12-05'
+$weekend = @(Find-WtWorkplanIssues $plan -Today $today | Where-Object Check -eq '작업 일자')
+$plan.date = '2026-12-04'
+$dayOff = @(Find-WtWorkplanIssues $plan -Today $today -IsDayOff { param($day) $day.Day -eq 4 } | Where-Object Check -eq '작업 일자')
+$near = @(Find-WtWorkplanIssues $plan -Today ([datetime]::new(2026, 9, 5)) | Where-Object Check -eq '작업 일자')
+$far = @(Find-WtWorkplanIssues $plan -Today ([datetime]::new(2026, 9, 4)) | Where-Object Check -eq '작업 일자')
+Assert-WtTest '쉬는 날과 90일: 주말 · 지정 휴무일 · 91일은 경고, 90일은 범위 안' (
+    $weekend.Count -eq 1 -and $weekend[0].Level -ceq 'warning' -and $dayOff[0].Text -like '*쉬는 날*' -and
+    -not $near.Count -and $far.Count -eq 1 -and $far[0].Text -like '*91일*')
+
+# ---- 단계 · 번호 · 고치는 칸 -------------------------------------------------------------------
+
+$plan = Copy-WtItem $base
+$plan.fields.procedure = '{단계:4b2c} {단계:c3d4}'
+$before = Get-WtTestWorkplanJson $plan
+$insertFirst = Add-WtWorkplanStep $new
+$insertTop = Add-WtWorkplanStep $plan -Index 0
+$insert = Add-WtWorkplanStep $plan -Index 1
+$numbers = Get-WtWorkplanNumbers $insert.Plan
+Assert-WtTest '단계 추가: 첫 구간과 양옆 구간, 여섯 자리 id, 바뀐 번호와 참조 수' (
+    $insertFirst.Plan.steps[0].phase -ceq '작업' -and $insertTop.Plan.steps[0].phase -ceq '사전' -and
+    $insert.Plan.steps[1].phase -ceq '사전' -and $insert.Plan.steps[1].id -cmatch '^[a-f0-9]{6}$' -and
+    $insert.Shifted -eq 2 -and $insert.Refs -eq 2 -and $numbers['4b2c'] -eq 3 -and $numbers['c3d4'] -eq 4)
+$move = Move-WtWorkplanStep $plan -Id '3f9a' -Index 2
+$numbers = Get-WtWorkplanNumbers $move.Plan
+Assert-WtTest '단계 옮기기: 구간과 id는 유지하며 번호만 다시 센다' (
+    ($move.Plan.steps.phase -join ',') -ceq '작업,사후,사전' -and $numbers['3f9a'] -eq 3 -and $move.Shifted -eq 3 -and $move.Refs -eq 4 -and
+    ((Split-WtWorkplanText '{단계:3f9a}' $move.Plan).Text -ceq '3단계'))
+$remove = Remove-WtWorkplanStep $plan -Id '3f9a'
+$refs = @(Find-WtWorkplanIssues $remove.Plan -Today $today | Where-Object Check -eq '단계 참조')
+Assert-WtTest '단계 삭제: 남은 번호와 참조 수, 지운 id는 원문에 남겨 오류로 센다' (
+    $remove.Shifted -eq 2 -and $remove.Refs -eq 2 -and (Get-WtWorkplanNumbers $remove.Plan)['4b2c'] -eq 1 -and
+    ($refs.Field -join ',') -ceq 'prepare,title' -and ($refs.Match -join ',') -ceq '{단계:3f9a},{단계:3f9a}' -and
+    (Split-WtWorkplanText '{단계:3f9a}' $remove.Plan).Text -ceq '[없는 단계]')
+Assert-WtTest '추가 · 옮기기 · 삭제는 받은 계획서를 고치지 않는다' ((Get-WtTestWorkplanJson $plan) -ceq $before)
+
+$inputText = "{단계:3f9a} {단계:dead} {9단계} $shell"
+$edit = ConvertTo-WtWorkplanEdit -Plan $plan -Text $inputText
+$saved = ConvertFrom-WtWorkplanEdit $edit ($edit.Text + ' {2단계}')
+$plan.fields.time = $saved
+$badRefs = @(Find-WtWorkplanIssues $plan -Today $today | Where-Object Check -eq '단계 참조')
+Assert-WtTest '고치는 칸 왕복: 지운 단계와 범위 밖 번호, 중괄호 명령과 열 때의 번호' (
+    $edit.Text -ceq "{1단계} {없는 단계:dead} {9단계} $shell" -and $saved -ceq "$inputText {단계:4b2c}" -and
+    ($badRefs.Match -join ',') -ceq '{단계:dead},{9단계}')
+$lines = @([pscustomobject]@{ text = 'echo 점검'; command = $true; extra = '처음' },
+    [pscustomobject]@{ text = 'echo 점검'; command = $false; extra = '두 번째' },
+    [pscustomobject]@{ text = 'ping SRV-01'; command = $false; extra = '세 번째' },
+    [pscustomobject]@{ text = '이을 짝이 없음'; extra = '이을 짝이 없음' })
+$edit = ConvertTo-WtWorkplanEdit $plan -Lines $lines
+$savedLines = ConvertFrom-WtWorkplanEdit $edit "ping SRV-01`necho 점검`n새 줄`necho 점검"
+$empty = ConvertFrom-WtWorkplanEdit (ConvertTo-WtWorkplanEdit $plan -Lines @()) ''
+Assert-WtTest '고치는 줄: 같은 글끼리 순서대로 표시와 모르는 값을 잇는다' (
+    $savedLines -is [array] -and $savedLines.Count -eq 4 -and $savedLines[0].command -eq $false -and $savedLines[1].command -eq $true -and
+    $savedLines[0].extra -ceq '세 번째' -and $savedLines[1].extra -ceq '처음' -and $savedLines[3].extra -ceq '두 번째' -and
+    $null -eq $savedLines[2].extra -and $null -eq $savedLines[3].PSObject.Properties['command'] -and
+    $lines[1].PSObject.Properties['command'].Value -eq $false -and $empty -is [array] -and -not $empty.Count)
+
+# ---- 괜찮음 · 여러 곳 바꾸기 · 파일 이름 --------------------------------------------------------
+
+$plan = Copy-WtItem $base
+$plan.steps[0].lines[0].text = '2단계 2단계 ·'
+$plan.steps[1].lines[0].text = '2단계 2단계 ·'
+$warnings = @(Find-WtWorkplanIssues $plan -Today $today | Where-Object Check -eq '글로 적은 단계 번호')
+$allowed = Set-WtWorkplanAllowed $plan -Issue @($warnings[0], $warnings[1])
+$moved = (Move-WtWorkplanStep $allowed -Id '3f9a' -Index 2).Plan
+$afterMove = @(Find-WtWorkplanIssues $moved -Today $today | Where-Object Check -eq '글로 적은 단계 번호')
+$moved.steps[2].lines[0].text += ' 확인'
+$afterEdit = @(Find-WtWorkplanIssues $moved -Today $today | Where-Object Check -eq '글로 적은 단계 번호')
+Assert-WtTest '괜찮음: 같은 줄의 같은 글은 함께 넘기고, 단계 이동은 유지하며 줄 편집은 풀린다' (
+    $allowed.allowed.Count -eq 1 -and $afterMove.Count -eq 2 -and $afterMove[0].Step -ceq '4b2c' -and
+    $afterEdit.Count -eq 4 -and $afterEdit[2].Step -ceq '3f9a' -and -not $plan.allowed.Count)
+$plan.fields.time = '😀 {작업일}…→'
+$symbols = @(Find-WtWorkplanIssues $plan -Today $today -BadChars '작😀…→' | Where-Object { $_.Check -eq '쓰지 않는 기호' -and $_.Field -eq 'time' })
+Assert-WtTest '쓰지 않는 기호: 설정 글자 · 자리표 제외 · 두 자리 기호' (
+    ($symbols.Match -join '') -ceq '😀…→' -and $symbols[0].Start -eq 0 -and $symbols[0].Length -eq 2 -and $symbols[1].Start -eq 8)
+
+$plan = Copy-WtItem $base
+$plan.fields.target = "장비`n20261204 2026-12-04(목) 2026.12.4 2026/12/04 2026년12월4일 12월 4일 12/4 (금요일) 2026-12-06"
+$plan.title = '2026-12-04 점검'
+$plan.steps[0].who = '홍길동 2026-12-04'
+$plan.copiedFrom = [pscustomobject]@{ id = 'aaaa1111'; dates = @('2026-12-03') }
+$plan.fields.reason = '2026-12-03 (목요일)'
+$all = @(Find-WtWorkplanIssues $plan -Today $today)
+$result = Convert-WtWorkplanIssue $plan -Issue $all
+Assert-WtTest '모두 작업 일자로: 다섯 꼴과 요일을 원래 줄에 바꾸고 다른 날짜는 둔다' (
+    $result.Changed -eq 8 -and $result.Plan.fields.target -ceq "장비`n{작업일8} {작업일}({요일}) {작업일} {작업일} {작업년}년 {작업월일} {작업월일} {작업월일} ({요일}) 2026-12-06" -and
+    $result.Plan.fields.reason -ceq '{작업일} ({요일})' -and $result.Plan.title -ceq $plan.title -and $result.Plan.steps[0].who -ceq $plan.steps[0].who)
+$changedInput = Copy-WtItem $plan
+$changedInput.fields.target = $plan.fields.target.Replace('2026.12.4', '2026.12.5')
+$result = Convert-WtWorkplanIssue $changedInput -Issue $all
+Assert-WtTest '고친 글과 Match가 어긋난 항목만 건너뛰고 뒤에서부터 적용한다' (
+    $result.Changed -eq 7 -and $result.Plan.fields.target -like '*2026.12.5*' -and $plan.fields.target -like '*2026.12.4*' -and
+    ($result.Plan.fields.target.Split("`n")[0] -ceq '장비'))
+$plan.steps[0].lines[0].text = '1단계 9단계 003단계 1000단계 {9단계} {단계:4b2c}'
+$all = @(Find-WtWorkplanIssues $plan -Today $today | Where-Object Check -eq '글로 적은 단계 번호')
+$result = Convert-WtWorkplanIssue $plan -Issue $all
+Assert-WtTest '모두 잇기: 맞는 1~3자리 번호만 id로 잇는다' (
+    ($all.Match -join ',') -ceq '1단계,9단계,003단계' -and $result.Changed -eq 2 -and
+    $result.Plan.steps[0].lines[0].text -ceq '{단계:3f9a} 9단계 {단계:c3d4} 1000단계 {9단계} {단계:4b2c}' -and
+    $plan.steps[0].lines[0].text.StartsWith('1단계', [StringComparison]::Ordinal))
+$plan.steps[0].lines[0] = [pscustomobject]@{ text = 'echo 1단계'; command = $true; extra = '증적' }
+$all = @(Find-WtWorkplanIssues $plan -Today $today | Where-Object Check -eq '글로 적은 단계 번호')
+$result = Convert-WtWorkplanIssue $plan -Issue $all
+$changedLine = $result.Plan.steps[0].lines[0]
+Assert-WtTest '일괄 변환: 자동 판정과 같아진 명령 표시만 지우고 모르는 칸을 남긴다' (
+    $changedLine.text -ceq 'echo {단계:3f9a}' -and (Test-WtWorkplanCommand $changedLine) -and
+    $null -eq $changedLine.PSObject.Properties['command'] -and $changedLine.extra -ceq '증적' -and $plan.steps[0].lines[0].command)
+
+$plan.title = '점검:A/B? C*'
+$next = Get-WtWorkplanFileName $plan -Existing @('작업계획서_점검_A_B__C__20261204_v4.docx',
+    '작업계획서_점검_A_B__C__20261204_V6.DOCX', '작업계획서_점검_A_B__C__20261204_v99.docx.bak', '작업계획서_다른_20261204_v33.docx')
+$plan.title = ' '
+$fromBuilds = Get-WtWorkplanFileName $plan -Existing @('작업계획서_제목없음_20261204_v1.docx')
+Assert-WtTest '파일 이름: 못 쓰는 글자와 공백, 빈 제목, 만든 판과 기존 판 중 큰 수' (
+    $next.N -eq 7 -and $next.Name -ceq '작업계획서_점검_A_B__C__20261204_v7.docx' -and
+    $fromBuilds.N -eq 3 -and $fromBuilds.Name -ceq '작업계획서_제목없음_20261204_v3.docx')
+
+# ---- 검토에서 더한 것 ---------------------------------------------------------------------------
+
+$plan = Copy-WtItem $base
+$plan.fields.target = 'fw 1503.2.1 | 2026.1.2.3 | kernel 10.2026.1.2 | backup-2026-12-03-01'
+$found = @(Find-WtWorkplanIssues $plan -Today $today | Where-Object { $_.Field -ceq 'target' -and $_.Check -ceq '다른 날짜' })
+Assert-WtTest '날짜가 아님: 버전 번호 · 점으로 더 이어지는 숫자 (붙임표 뒤 번호가 있는 날짜는 날짜)' (($found.Match -join ',') -ceq '2026-12-03') ($found.Match -join ',')
+$lines = @([pscustomobject]@{ text = '확인' }, [pscustomobject]@{ text = 'df -h'; command = $false })
+$edit = ConvertTo-WtWorkplanEdit $base -Lines $lines
+$back = ConvertFrom-WtWorkplanEdit $edit "확인`r`ndf -h`r`n새 줄"
+Assert-WtTest '고치는 칸: CR LF를 줄로 나누고 표시를 잇는다' (($back.text -join '|') -ceq '확인|df -h|새 줄' -and $back[1].command -eq $false)
+$back = ConvertFrom-WtWorkplanEdit $edit ''
+Assert-WtTest '고치는 칸: 다 지우면 줄이 없다' ($back -is [array] -and -not $back.Count)
+$text = ConvertFrom-WtWorkplanEdit (ConvertTo-WtWorkplanEdit $base '첫 줄') "첫 줄`r`n둘째"
+Assert-WtTest '고치는 칸: 글 칸의 줄바꿈도 LF 하나다' ($text -ceq "첫 줄`n둘째")
+
+# ---- 저장소를 읽고 다시 저장 -------------------------------------------------------------------
+
+$test = New-WtTestData 'workplan'
+$storePath = Get-WtStorePath 'workplans'
+function Set-WtTestWorkplanFile([string]$Text) {
+    Wait-WtTestWrites
+    [void][IO.Directory]::CreateDirectory((Split-Path $storePath -Parent))
+    [IO.File]::WriteAllText($storePath, $Text)
+}
+function Get-WtTestWorkplanFile { Wait-WtTestWrites; [IO.File]::ReadAllText($storePath) }
+try {
+Set-WtTestWorkplanFile $baseJson
+$data = Get-WtWorkplanStore
+Assert-WtTest '저장소 판 1: 정상 항목과 지운 표시를 순서대로 읽는다' (
+    $data.Store.Schema -eq 1 -and $data.Store.State -ceq 'ok' -and ($data.Entries.State -join ',') -ceq 'ok,deleted')
+Set-WtTestWorkplanFile $futureJson
+$data = Get-WtWorkplanStore
+$future = $futureJson | ConvertFrom-Json -DateKind String
+Assert-WtTest '저장소: 모르는 구간과 구분은 읽기 전용, 깨진 자료와 null은 위치를 유지한다' (
+    ($data.Entries.State -join ',') -ceq 'ok,broken,readonly,readonly,broken,broken,broken,broken,deleted,deleted' -and $null -eq $data.Items[1])
+Assert-WtTestWorkplanThrows '읽기 전용 계획서를 고쳐 저장할 수 없다' { Save-WtWorkplan $data.Store $data.Items[2] -At $later } '읽기 전용'
+$plan = Copy-WtItem $data.Items[0]
+$plan.title = '제목 수정'
+$snapshot = Get-WtTestWorkplanJson $plan
+$handle = Save-WtWorkplan $data.Store $plan -At $later
+$rawSaved = Get-WtTestWorkplanFile
+$roundtrip = $rawSaved | ConvertFrom-Json -DateKind String
+Assert-WtTest '저장 왕복: 맨 위와 하위의 모르는 칸 · null · 깨진 항목을 그대로 쓴다' (
+    (Get-WtTestWorkplanJson $roundtrip.extraTop) -ceq (Get-WtTestWorkplanJson $future.extraTop) -and
+    (Get-WtTestWorkplanJson $roundtrip.items[0].extraPlan) -ceq (Get-WtTestWorkplanJson $future.items[0].extraPlan) -and
+    (Get-WtTestWorkplanJson $roundtrip.items[0].fields.extraField) -ceq (Get-WtTestWorkplanJson $future.items[0].fields.extraField) -and
+    (Get-WtTestWorkplanJson $roundtrip.items[0].steps) -ceq (Get-WtTestWorkplanJson $future.items[0].steps) -and
+    (Get-WtTestWorkplanJson $roundtrip.items[1..8]) -ceq (Get-WtTestWorkplanJson $future.items[1..8]) -and
+    $roundtrip.items[6] -is [array] -and $roundtrip.items[6].Count -eq 0)
+Assert-WtTest '저장 왕복: 이전 자료는 그대로 두고 rev와 시각을 바꿔 저장한다' (
+    (Get-WtTestWorkplanJson $plan) -ceq $snapshot -and $data.Items[0].title -ceq '장비 점검' -and
+    $roundtrip.items[0].title -ceq '제목 수정' -and $roundtrip.items[0].rev -eq 4 -and $roundtrip.items[0].updated -ceq $later -and
+    $roundtrip.items[0].created -ceq $future.items[0].created -and ($roundtrip.items[9].PSObject.Properties.Name -join ',') -ceq 'id,deleted')
+Assert-WtTestWorkplanThrows '저장에 쓴 옛 핸들은 다음 저장에 못 쓴다' { Save-WtWorkplan $data.Store $plan -At $later } '다시 읽은 뒤 저장'
+$handle = Remove-WtWorkplan $handle -Id $plan.id -At $later
+$afterDelete = Get-WtWorkplanStore
+Assert-WtTest '삭제 저장: 지운 시각과 rev를 쓰고, 받은 핸들 자료는 그대로 둔다' (
+    $afterDelete.Entries[0].State -ceq 'deleted' -and $afterDelete.Items[0].rev -eq 5 -and $afterDelete.Items[0].deleted -ceq $later -and
+    $afterDelete.Items[0].title -ceq '제목 수정' -and $null -eq $data.Items[0].deleted)
+$handle = Restore-WtWorkplan $afterDelete.Store -Id $plan.id -At $later
+$afterRestore = Get-WtWorkplanStore
+Assert-WtTest '되살리기: 지운 표시만 풀고 rev를 올린다' (
+    $afterRestore.Entries[0].State -ceq 'ok' -and $afterRestore.Items[0].rev -eq 6 -and $null -eq $afterRestore.Items[0].deleted -and
+    $afterRestore.Items[0].title -ceq '제목 수정')
+Assert-WtTestWorkplanThrows '되살리기: 지우지 않은 계획서는 거부한다' { Restore-WtWorkplan $afterRestore.Store -Id $plan.id -At $later } '되살릴'
+Assert-WtTest '저장한 파일: 디스크에 쓴 글을 다시 읽으면 같다' (
+    (Get-WtTestWorkplanJson ((Get-WtTestWorkplanFile) | ConvertFrom-Json -Depth 20 -DateKind String).items[0]) -ceq (Get-WtTestWorkplanJson $afterRestore.Items[0]))
+$higher = $baseJson.Replace('"schema": 1', '"schema": 2')
+Set-WtTestWorkplanFile $higher
+$data = Get-WtWorkplanStore
+Assert-WtTestWorkplanThrows '높은 schema 파일은 읽기를 거부하고 덮어쓰지 않는다' { Save-WtWorkplan $data.Store $new -At $later } '읽지 못해서'
+Assert-WtTest '읽기 거부: 원문을 그대로 보존한다' (
+    $data.Store.State -ceq 'error' -and $data.Error -like '*schema 2*' -and (Get-WtTestWorkplanFile) -ceq $higher)
+Set-WtTestWorkplanFile '{"schema":1,"items":[]}'
+$data = Get-WtWorkplanStore
+$handle = Save-WtWorkplan $data.Store $new -At $later
+Assert-WtTest '빈 저장소에 새 계획서를 rev 0으로 더한다' (
+    $handle.Items.Count -eq 1 -and $handle.Items[0].id -ceq $new.id -and $handle.Items[0].rev -eq 0)
+
+} finally { Remove-WtTestData $test }
+
+# ---- 크기 기준 --------------------------------------------------------------------------------
+
+$large = Copy-WtItem $new
+$large.date = '2026-12-04'
+$sample = @('ssh SRV-01', 'awk ''{print $1}''', '작업 자료 2026-12-04 (목)', '장비 {현장}', '2단계 확인',
+    '확인 [   ]', '명령어 {단계:000001}', '조치 → 확인', '파일 job_{작업일8}.log', '확인 2026년 12월 3일')
+$large.steps = @(for ($i = 1; $i -le 60; $i++) {
+    [pscustomobject]@{ id = $i.ToString('x6'); phase = '작업'; time = ''; title = '장비 점검'; who = '홍길동'
+        lines = @(foreach ($text in $sample) { [pscustomobject]@{ text = $text } }) }
+})
+# 세 번 중 가장 빠른 것 (PC 부하에 흔들리지 않게)
+$elapsed = [double]::MaxValue
+foreach ($round in 1..3) {
+    $watch = [Diagnostics.Stopwatch]::StartNew()
+    $issues = @(Find-WtWorkplanIssues $large -Today $today)
+    $elapsed = [Math]::Min($elapsed, $watch.Elapsed.TotalMilliseconds)
+}
+Assert-WtTest '크기 기준: 60단계 · 600줄을 300ms 안에 확인한다' (
+    $issues.Count -eq 369 -and $elapsed -le 300) ('{0:F1}ms · {1}건' -f $elapsed, $issues.Count)
+Write-Host ('크기 측정 {0:F1}ms · {1}건' -f $elapsed, $issues.Count)
