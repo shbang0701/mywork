@@ -2339,6 +2339,325 @@ $script:stylesXaml = @'
     </DataTemplate.Triggers>
   </DataTemplate>
   <Style x:Key="Schedule.RoutineList" TargetType="ListBox" BasedOn="{StaticResource List}"><Setter Property="ItemContainerStyle" Value="{StaticResource Schedule.TableRow}"/><Setter Property="ItemTemplate" Value="{StaticResource Schedule.RoutineItem}"/></Style>
+  <!-- 작업계획서(디자인 README 8절 「작업계획서 모듈」). Doc.*는 docx와 같은 문서 색이라 파스텔과 상관없이 고정이다 -->
+  <SolidColorBrush x:Key="Doc.Ink" Color="#111111"/>
+  <SolidColorBrush x:Key="Doc.Frame" Color="#666666"/>
+  <SolidColorBrush x:Key="Doc.Line" Color="#A6A6A6"/>
+  <SolidColorBrush x:Key="Doc.Label" Color="#EEEEEE"/>
+  <SolidColorBrush x:Key="Doc.StepHead" Color="#E8E8E8"/>
+  <SolidColorBrush x:Key="Doc.StepNo" Color="#F2F2F2"/>
+  <SolidColorBrush x:Key="Doc.StepName" Color="#6EADFF"/>
+  <!-- 표의 고정 폭 열(배율 1 기준). 글자 크기를 바꾸면 Set-WtPlanColumns가 같은 비율로 바꾼다 -->
+  <GridLength x:Key="Plan.Col.Label">88</GridLength>
+  <GridLength x:Key="Plan.Col.Side">136</GridLength>
+  <GridLength x:Key="Plan.Col.Sign">128</GridLength>
+  <GridLength x:Key="Plan.Col.Step">52</GridLength>
+  <GridLength x:Key="Plan.Col.Time">84</GridLength>
+  <GridLength x:Key="Plan.Col.Who">94</GridLength>
+  <Style x:Key="Plan.List" TargetType="ListBox" BasedOn="{StaticResource List}"><Setter Property="Margin" Value="8,0,8,8"/><Setter Property="ItemContainerStyle" Value="{DynamicResource Plan.ListRow}"/><Setter Property="ItemTemplate" Value="{DynamicResource Plan.ListItem}"/></Style>
+  <Style x:Key="Plan.ListRow" TargetType="ListBoxItem" BasedOn="{StaticResource Row.TwoLine}">
+    <Setter Property="AutomationProperties.Name" Value="{Binding Name}"/><Setter Property="ToolTip" Value="{Binding Tip}"/>
+    <Style.Triggers><DataTrigger Binding="{Binding IsHead}" Value="True">
+      <Setter Property="IsEnabled" Value="False"/><Setter Property="MinHeight" Value="{DynamicResource F.Height.Control}"/><Setter Property="BorderThickness" Value="0"/><Setter Property="Background" Value="Transparent"/><Setter Property="Cursor" Value="Arrow"/>
+    </DataTrigger></Style.Triggers>
+  </Style>
+  <DataTemplate x:Key="Plan.ListItem">
+    <Grid>
+      <TextBlock x:Name="HeadText" Text="{Binding Title}" Style="{DynamicResource T.CaptionMuted}" Visibility="Collapsed" VerticalAlignment="Center"/>
+      <StackPanel x:Name="BodyPanel">
+        <TextBlock x:Name="TitleText" Text="{Binding Title}" Style="{DynamicResource T.Body}" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis"/>
+        <DockPanel>
+          <TextBlock x:Name="StateIcon" DockPanel.Dock="Left" Text="{Binding Icon}" Style="{DynamicResource Plan.StateIcon}" Margin="0,0,4,0"/>
+          <TextBlock Text="{Binding Sub}" Style="{DynamicResource T.CaptionMuted}" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis"/>
+        </DockPanel>
+      </StackPanel>
+    </Grid>
+    <DataTemplate.Triggers>
+      <DataTrigger Binding="{Binding IsHead}" Value="True"><Setter TargetName="HeadText" Property="Visibility" Value="Visible"/><Setter TargetName="BodyPanel" Property="Visibility" Value="Collapsed"/></DataTrigger>
+      <DataTrigger Binding="{Binding Icon}" Value=""><Setter TargetName="StateIcon" Property="Visibility" Value="Collapsed"/></DataTrigger>
+      <DataTrigger Binding="{Binding Faint}" Value="True"><Setter TargetName="TitleText" Property="Foreground" Value="{DynamicResource B.Text.Tertiary}"/></DataTrigger>
+    </DataTemplate.Triggers>
+  </DataTemplate>
+  <Style x:Key="Plan.StateIcon" TargetType="TextBlock" BasedOn="{StaticResource T.Icon}"><Setter Property="FontSize" Value="{DynamicResource F.Caption}"/><Setter Property="Foreground" Value="{DynamicResource B.Status.Error.Icon}"/></Style>
+  <Style x:Key="Plan.StateIcon.Success" TargetType="TextBlock" BasedOn="{StaticResource Plan.StateIcon}"><Setter Property="Foreground" Value="{DynamicResource B.Status.Success.Icon}"/></Style>
+  <Style x:Key="Plan.Head" TargetType="DockPanel"><Setter Property="Height" Value="{DynamicResource F.Height.Header}"/><Setter Property="Margin" Value="24,0,16,0"/></Style>
+  <Style x:Key="Plan.HeadButtons" TargetType="StackPanel"><Setter Property="Orientation" Value="Horizontal"/><Setter Property="VerticalAlignment" Value="Center"/><Setter Property="Margin" Value="8,0,0,0"/></Style>
+  <Style x:Key="Plan.HeadTitle" TargetType="TextBlock" BasedOn="{StaticResource T.Dialog}"><Setter Property="TextWrapping" Value="NoWrap"/><Setter Property="TextTrimming" Value="CharacterEllipsis"/><Setter Property="VerticalAlignment" Value="Center"/></Style>
+  <Style x:Key="Plan.HeadStatus" TargetType="StackPanel"><Setter Property="Orientation" Value="Horizontal"/><Setter Property="VerticalAlignment" Value="Center"/><Setter Property="Margin" Value="12,0,0,0"/></Style>
+  <!-- 문서 아래 한 줄(번호가 바뀜 · 삭제함 + 실행 취소). 문서 위에 겹쳐 떠서 뜨고 사라져도 문서가 밀리지 않는다 -->
+  <Style x:Key="Plan.Notice" TargetType="Border"><Setter Property="MinHeight" Value="36"/><Setter Property="Margin" Value="24,0,24,0"/><Setter Property="VerticalAlignment" Value="Bottom"/><Setter Property="Background" Value="{DynamicResource B.Bg.Surface}"/><Setter Property="BorderBrush" Value="{DynamicResource B.Border.Muted}"/><Setter Property="BorderThickness" Value="0,1,0,0"/></Style>
+  <Style x:Key="Plan.NoticeText" TargetType="TextBlock" BasedOn="{StaticResource T.Sub}"><Setter Property="TextWrapping" Value="NoWrap"/><Setter Property="TextTrimming" Value="CharacterEllipsis"/><Setter Property="VerticalAlignment" Value="Center"/></Style>
+  <Style x:Key="Plan.NoticeUndo" TargetType="Button" BasedOn="{StaticResource Btn.Link}"><Setter Property="VerticalAlignment" Value="Center"/><Setter Property="Padding" Value="8,0"/><Setter Property="Margin" Value="4,0,0,0"/></Style>
+
+  <!-- 문서: 칸(Plan.Slot) 하나 = 보는 단추(Plan.Cell) 또는 고치는 칸(Plan.Editor). 표 선은 줄(Plan.RowLine)의 위 선과 칸의 왼쪽 선이다 -->
+  <Style x:Key="Plan.Paper" TargetType="Grid"><Setter Property="Background" Value="Transparent"/></Style>
+  <Style x:Key="Plan.Flow" TargetType="StackPanel"><Setter Property="Margin" Value="24,0,12,56"/></Style>
+  <Style x:Key="Plan.Over" TargetType="Canvas"><Setter Property="Margin" Value="24,0,12,56"/></Style>
+  <Style x:Key="Plan.NoSteps" TargetType="TextBlock" BasedOn="{StaticResource T.Sub}"><Setter Property="HorizontalAlignment" Value="Center"/><Setter Property="Margin" Value="0,12"/></Style>
+  <Style x:Key="Plan.Frame" TargetType="Border"><Setter Property="Background" Value="{DynamicResource B.Bg.Surface}"/><Setter Property="BorderBrush" Value="{StaticResource Doc.Frame}"/><Setter Property="BorderThickness" Value="1"/><Setter Property="Margin" Value="0,0,0,4"/></Style>
+  <Style x:Key="Plan.RowLine" TargetType="Border"><Setter Property="BorderBrush" Value="{StaticResource Doc.Line}"/><Setter Property="BorderThickness" Value="0,1,0,0"/></Style>
+  <Style x:Key="Plan.Slot" TargetType="Border"><Setter Property="BorderBrush" Value="{StaticResource Doc.Line}"/><Setter Property="BorderThickness" Value="1,0,0,0"/></Style>
+  <Style x:Key="Plan.Label" TargetType="Border"><Setter Property="Background" Value="{StaticResource Doc.Label}"/><Setter Property="BorderBrush" Value="{StaticResource Doc.Line}"/><Setter Property="MinHeight" Value="30"/></Style>
+  <Style x:Key="Plan.LabelSide" TargetType="Border" BasedOn="{StaticResource Plan.Label}"><Setter Property="BorderThickness" Value="1,0,0,0"/></Style>
+  <Style x:Key="Plan.LabelPlain" TargetType="Border" BasedOn="{StaticResource Plan.Label}"><Setter Property="Background" Value="Transparent"/></Style>
+  <Style x:Key="Plan.StepHead" TargetType="Border" BasedOn="{StaticResource Plan.Label}"><Setter Property="Background" Value="{StaticResource Doc.StepHead}"/></Style>
+  <Style x:Key="Plan.StepHeadSide" TargetType="Border" BasedOn="{StaticResource Plan.StepHead}"><Setter Property="BorderThickness" Value="1,0,0,0"/></Style>
+  <Style x:Key="Plan.Text" TargetType="TextBlock" BasedOn="{StaticResource T.Body}"><Setter Property="Foreground" Value="{StaticResource Doc.Ink}"/><Setter Property="LineStackingStrategy" Value="BlockLineHeight"/></Style>
+  <Style x:Key="Plan.Code" TargetType="TextBlock" BasedOn="{StaticResource Plan.Text}"><Setter Property="FontFamily" Value="{DynamicResource Font.Mono}"/><Setter Property="FontSize" Value="{DynamicResource F.Code.Dense}"/><Setter Property="LineHeight" Value="{DynamicResource F.Code.Dense.LineHeight}"/></Style>
+  <Style x:Key="Plan.StepName" TargetType="TextBlock" BasedOn="{StaticResource Plan.Text}"><Setter Property="Foreground" Value="{StaticResource Doc.StepName}"/><Setter Property="FontWeight" Value="{DynamicResource F.BodyStrong.Weight}"/></Style>
+  <Style x:Key="Plan.LabelText" TargetType="TextBlock" BasedOn="{StaticResource Plan.Text}"><Setter Property="FontWeight" Value="{DynamicResource F.BodyStrong.Weight}"/><Setter Property="TextAlignment" Value="Center"/><Setter Property="VerticalAlignment" Value="Center"/><Setter Property="Margin" Value="0,5"/></Style>
+  <Style x:Key="Plan.LabelTextPlain" TargetType="TextBlock" BasedOn="{StaticResource Plan.LabelText}"><Setter Property="FontWeight" Value="{DynamicResource F.Body.Weight}"/></Style>
+  <Style x:Key="Plan.PaperTitle" TargetType="TextBlock" BasedOn="{StaticResource Plan.Text}"><Setter Property="FontSize" Value="{DynamicResource F.Display}"/><Setter Property="LineHeight" Value="{DynamicResource F.Display.LineHeight}"/><Setter Property="FontWeight" Value="{DynamicResource F.BodyStrong.Weight}"/><Setter Property="VerticalAlignment" Value="Center"/><Setter Property="Margin" Value="6,8"/></Style>
+  <Style x:Key="Plan.SectionTitle" TargetType="TextBlock" BasedOn="{StaticResource T.H2}"><Setter Property="Margin" Value="0,8,0,6"/></Style>
+  <!-- 자리표 · 빈칸의 바탕. 글자 바탕만 칠한다(인라인 코드와 같음) -->
+  <Style x:Key="Plan.Run.Chip" TargetType="Run"><Setter Property="Background" Value="{DynamicResource B.Fill.Selected.Nav}"/></Style>
+  <Style x:Key="Plan.Run.Blank" TargetType="Run"><Setter Property="Background" Value="{DynamicResource B.Status.Warning.Bg}"/><Setter Property="Foreground" Value="{DynamicResource B.Status.Warning.Text}"/></Style>
+  <Style x:Key="Plan.Run.Site" TargetType="Run"><Setter Property="Background" Value="{DynamicResource B.Status.Neutral.Bg}"/><Setter Property="Foreground" Value="{DynamicResource B.Status.Neutral.Text}"/></Style>
+  <Style x:Key="Plan.Run.Bad" TargetType="Run"><Setter Property="Background" Value="{DynamicResource B.Status.Error.Bg}"/><Setter Property="Foreground" Value="{DynamicResource B.Status.Error.Text}"/></Style>
+  <Style x:Key="Plan.Mark.Chip" TargetType="Border"><Setter Property="CornerRadius" Value="{DynamicResource F.Radius.Small}"/><Setter Property="Background" Value="{DynamicResource B.Fill.Selected.Nav}"/></Style>
+  <Style x:Key="Plan.Mark.Blank" TargetType="Border" BasedOn="{StaticResource Plan.Mark.Chip}"><Setter Property="Background" Value="{DynamicResource B.Status.Warning.Bg}"/></Style>
+  <Style x:Key="Plan.Mark.Site" TargetType="Border" BasedOn="{StaticResource Plan.Mark.Chip}"><Setter Property="Background" Value="{DynamicResource B.Status.Neutral.Bg}"/></Style>
+  <Style x:Key="Plan.Mark.Bad" TargetType="Border" BasedOn="{StaticResource Plan.Mark.Chip}"><Setter Property="Background" Value="{DynamicResource B.Status.Error.Bg}"/></Style>
+  <Style x:Key="Plan.Cell" TargetType="Button">
+    <Setter Property="FontFamily" Value="{DynamicResource Font.UI}"/><Setter Property="FontSize" Value="{DynamicResource F.Body}"/><Setter Property="Foreground" Value="{StaticResource Doc.Ink}"/>
+    <Setter Property="Background" Value="Transparent"/><Setter Property="Padding" Value="6,5"/><Setter Property="MinHeight" Value="30"/><Setter Property="Cursor" Value="IBeam"/>
+    <Setter Property="HorizontalContentAlignment" Value="Stretch"/><Setter Property="VerticalContentAlignment" Value="Center"/><Setter Property="FocusVisualStyle" Value="{StaticResource Focus.Inside}"/>
+    <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Button">
+      <Border Background="{TemplateBinding Background}" Padding="{TemplateBinding Padding}"><ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}" VerticalAlignment="{TemplateBinding VerticalContentAlignment}" RecognizesAccessKey="False"/></Border>
+    </ControlTemplate></Setter.Value></Setter>
+    <Style.Triggers><Trigger Property="IsMouseOver" Value="True"><Setter Property="Background" Value="{DynamicResource B.Fill.Hover.Surface}"/></Trigger></Style.Triggers>
+  </Style>
+  <Style x:Key="Plan.CellInline" TargetType="Button" BasedOn="{StaticResource Plan.Cell}"><Setter Property="Padding" Value="2,0"/><Setter Property="MinHeight" Value="20"/><Setter Property="MinWidth" Value="24"/></Style>
+  <!-- 읽기 전용 계획서: 누를 수 없으므로 올림 바탕 · 손 모양 · 포커스가 없다 -->
+  <Style x:Key="Plan.CellLocked" TargetType="Button" BasedOn="{StaticResource Plan.Cell}"><Setter Property="Cursor" Value="Arrow"/><Setter Property="Focusable" Value="False"/><Style.Triggers><Trigger Property="IsMouseOver" Value="True"><Setter Property="Background" Value="Transparent"/></Trigger></Style.Triggers></Style>
+  <Style x:Key="Plan.CellInlineLocked" TargetType="Button" BasedOn="{StaticResource Plan.CellLocked}"><Setter Property="Padding" Value="2,0"/><Setter Property="MinHeight" Value="20"/><Setter Property="MinWidth" Value="24"/></Style>
+  <Style x:Key="Plan.KindText" TargetType="TextBlock" BasedOn="{StaticResource Plan.Text}"><Setter Property="VerticalAlignment" Value="Center"/><Setter Property="TextWrapping" Value="NoWrap"/></Style>
+  <Style x:Key="Plan.KindGlyph" TargetType="TextBlock" BasedOn="{StaticResource T.Icon}"><Setter Property="FontSize" Value="{DynamicResource F.Body}"/><Setter Property="Foreground" Value="{StaticResource Doc.Ink}"/><Setter Property="Margin" Value="0,0,4,0"/></Style>
+  <Style x:Key="Plan.Kind" TargetType="ToggleButton">
+    <Setter Property="FontFamily" Value="{DynamicResource Font.UI}"/><Setter Property="FontSize" Value="{DynamicResource F.Body}"/><Setter Property="Foreground" Value="{StaticResource Doc.Ink}"/><Setter Property="Background" Value="Transparent"/>
+    <Setter Property="MinHeight" Value="20"/><Setter Property="Padding" Value="2,0"/><Setter Property="Margin" Value="0,0,8,0"/><Setter Property="Cursor" Value="Hand"/><Setter Property="FocusVisualStyle" Value="{StaticResource Focus.Outside}"/><Setter Property="ToolTipService.ShowOnDisabled" Value="True"/>
+    <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ToggleButton"><Border Background="{TemplateBinding Background}" CornerRadius="{DynamicResource F.Radius.Control}" Padding="{TemplateBinding Padding}"><ContentPresenter VerticalAlignment="Center" RecognizesAccessKey="False"/></Border></ControlTemplate></Setter.Value></Setter>
+    <Style.Triggers>
+      <Trigger Property="IsMouseOver" Value="True"><Setter Property="Background" Value="{DynamicResource B.Fill.Hover.Surface}"/></Trigger>
+      <Trigger Property="IsPressed" Value="True"><Setter Property="Background" Value="{DynamicResource B.Fill.Pressed.Surface}"/></Trigger>
+      <Trigger Property="IsEnabled" Value="False"><Setter Property="Background" Value="Transparent"/></Trigger>
+    </Style.Triggers>
+  </Style>
+  <Style x:Key="Plan.StepNo" TargetType="Button" BasedOn="{StaticResource Plan.Cell}">
+    <Setter Property="Background" Value="{StaticResource Doc.StepNo}"/><Setter Property="Cursor" Value="Arrow"/><Setter Property="Padding" Value="0"/>
+    <Style.Triggers><Trigger Property="IsMouseOver" Value="True"><Setter Property="Background" Value="{DynamicResource B.Fill.Hover.Surface}"/></Trigger><Trigger Property="IsKeyboardFocused" Value="True"><Setter Property="Background" Value="{DynamicResource B.Bg.Selected}"/></Trigger></Style.Triggers>
+  </Style>
+  <Style x:Key="Plan.StepNoLocked" TargetType="Button" BasedOn="{StaticResource Plan.CellLocked}"><Setter Property="Background" Value="{StaticResource Doc.StepNo}"/><Style.Triggers><Trigger Property="IsMouseOver" Value="True"><Setter Property="Background" Value="{StaticResource Doc.StepNo}"/></Trigger></Style.Triggers></Style>
+  <Style x:Key="Plan.Phase" TargetType="Button" BasedOn="{StaticResource Plan.Cell}">
+    <Setter Property="Cursor" Value="Hand"/><Setter Property="Padding" Value="4,0"/><Setter Property="MinHeight" Value="20"/><Setter Property="HorizontalAlignment" Value="Center"/><Setter Property="FocusVisualStyle" Value="{StaticResource Focus.Outside}"/>
+    <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Button"><Border Background="{TemplateBinding Background}" CornerRadius="{DynamicResource F.Radius.Control}" Padding="{TemplateBinding Padding}"><ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" RecognizesAccessKey="False"/></Border></ControlTemplate></Setter.Value></Setter>
+  </Style>
+  <Style x:Key="Plan.PhaseLocked" TargetType="Button" BasedOn="{StaticResource Plan.Phase}"><Setter Property="Cursor" Value="Arrow"/><Setter Property="Focusable" Value="False"/><Setter Property="IsHitTestVisible" Value="False"/></Style>
+  <DataTemplate x:Key="Plan.SignTable">
+    <Border Style="{DynamicResource Plan.Frame}">
+      <Grid>
+        <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="{DynamicResource Plan.Col.Sign}"/><ColumnDefinition Width="{DynamicResource Plan.Col.Sign}"/></Grid.ColumnDefinitions>
+        <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+        <TextBlock Grid.RowSpan="2" Text="작업계획서" Style="{DynamicResource Plan.PaperTitle}"/>
+        <Border Grid.Column="1" Style="{DynamicResource Plan.LabelSide}"><TextBlock Text="담당자" Style="{DynamicResource Plan.LabelText}"/></Border>
+        <Border Grid.Column="2" Style="{DynamicResource Plan.LabelSide}"><TextBlock Text="PM" Style="{DynamicResource Plan.LabelText}"/></Border>
+        <Border Grid.Row="1" Grid.Column="1" Style="{DynamicResource Plan.Slot}" BorderThickness="1,1,0,0" MinHeight="30"/>
+        <Border Grid.Row="1" Grid.Column="2" Style="{DynamicResource Plan.Slot}" BorderThickness="1,1,0,0"/>
+      </Grid>
+    </Border>
+  </DataTemplate>
+  <DataTemplate x:Key="Plan.Row4">
+    <Border x:Name="Line" Style="{DynamicResource Plan.RowLine}">
+      <Grid>
+        <Grid.ColumnDefinitions><ColumnDefinition Width="{DynamicResource Plan.Col.Label}"/><ColumnDefinition Width="*"/><ColumnDefinition Width="{DynamicResource Plan.Col.Label}"/><ColumnDefinition Width="{DynamicResource Plan.Col.Side}"/></Grid.ColumnDefinitions>
+        <Border Style="{DynamicResource Plan.Label}"><TextBlock x:Name="L1" Style="{DynamicResource Plan.LabelText}"/></Border>
+        <Border x:Name="S1" Grid.Column="1" Style="{DynamicResource Plan.Slot}"/>
+        <Border Grid.Column="2" Style="{DynamicResource Plan.LabelSide}"><TextBlock x:Name="L2" Style="{DynamicResource Plan.LabelText}"/></Border>
+        <Border x:Name="S2" Grid.Column="3" Style="{DynamicResource Plan.Slot}"/>
+      </Grid>
+    </Border>
+  </DataTemplate>
+  <DataTemplate x:Key="Plan.Row2">
+    <Border x:Name="Line" Style="{DynamicResource Plan.RowLine}">
+      <Grid>
+        <Grid.ColumnDefinitions><ColumnDefinition Width="{DynamicResource Plan.Col.Label}"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+        <Border Style="{DynamicResource Plan.LabelPlain}"><TextBlock x:Name="L1" Style="{DynamicResource Plan.LabelTextPlain}"/></Border>
+        <Border x:Name="S1" Grid.Column="1" Style="{DynamicResource Plan.Slot}"/>
+      </Grid>
+    </Border>
+  </DataTemplate>
+  <DataTemplate x:Key="Plan.KindRow">
+    <WrapPanel Margin="4,5" VerticalAlignment="Center">
+      <ToggleButton x:Name="K1" Style="{DynamicResource Plan.Kind}"/><ToggleButton x:Name="K2" Style="{DynamicResource Plan.Kind}"/><ToggleButton x:Name="K3" Style="{DynamicResource Plan.Kind}" Margin="0,0,4,0"/>
+      <Border x:Name="KindSlot"/>
+      <TextBlock Text="/" Style="{DynamicResource Plan.KindText}" Margin="8,0,12,0"/><TextBlock Text="작업 번호:" Style="{DynamicResource Plan.KindText}" Margin="0,0,4,0"/><Border x:Name="NumberSlot"/>
+      <TextBlock Text="/" Style="{DynamicResource Plan.KindText}" Margin="8,0,12,0"/><TextBlock Text="계획" Style="{DynamicResource Plan.KindText}" Margin="0,0,4,0"/><Border x:Name="VersionSlot"/>
+    </WrapPanel>
+  </DataTemplate>
+  <DataTemplate x:Key="Plan.StepHeadRow">
+    <Grid>
+      <Grid.ColumnDefinitions><ColumnDefinition Width="{DynamicResource Plan.Col.Step}"/><ColumnDefinition Width="{DynamicResource Plan.Col.Time}"/><ColumnDefinition Width="*"/><ColumnDefinition Width="{DynamicResource Plan.Col.Who}"/></Grid.ColumnDefinitions>
+      <Border Style="{DynamicResource Plan.StepHead}"><TextBlock Text="단계" Style="{DynamicResource Plan.LabelText}"/></Border>
+      <Border Grid.Column="1" Style="{DynamicResource Plan.StepHeadSide}"><TextBlock Style="{DynamicResource Plan.LabelText}"><Run Text="예정 구간"/><LineBreak/><Run Text="소요"/></TextBlock></Border>
+      <Border Grid.Column="2" Style="{DynamicResource Plan.StepHeadSide}"><TextBlock Text="상세 작업 내용 및 정상 확인" Style="{DynamicResource Plan.LabelText}"/></Border>
+      <Border Grid.Column="3" Style="{DynamicResource Plan.StepHeadSide}"><TextBlock Text="담당" Style="{DynamicResource Plan.LabelText}"/></Border>
+    </Grid>
+  </DataTemplate>
+  <DataTemplate x:Key="Plan.StepRow">
+    <Border Style="{DynamicResource Plan.RowLine}">
+      <Grid>
+        <Grid.ColumnDefinitions><ColumnDefinition Width="{DynamicResource Plan.Col.Step}"/><ColumnDefinition Width="{DynamicResource Plan.Col.Time}"/><ColumnDefinition Width="*"/><ColumnDefinition Width="{DynamicResource Plan.Col.Who}"/></Grid.ColumnDefinitions>
+        <Button x:Name="No" Style="{DynamicResource Plan.StepNo}"/>
+        <StackPanel VerticalAlignment="Center" Margin="0,5">
+          <TextBlock x:Name="Number" Style="{DynamicResource Plan.Text}" TextAlignment="Center" IsHitTestVisible="False"/>
+          <Button x:Name="Phase" Style="{DynamicResource Plan.Phase}"/>
+        </StackPanel>
+        <Border x:Name="Time" Grid.Column="1" Style="{DynamicResource Plan.Slot}"/>
+        <Border x:Name="Body" Grid.Column="2" Style="{DynamicResource Plan.Slot}"/>
+        <Border x:Name="Who" Grid.Column="3" Style="{DynamicResource Plan.Slot}"/>
+      </Grid>
+    </Border>
+  </DataTemplate>
+  <!-- 고치는 칸: 자리표 바탕(Marks)은 글 뒤의 같은 자리에 그린다. 글 시작은 보는 칸과 같다(글 상자 안쪽 2 + 4) -->
+  <Style x:Key="Plan.Box" TargetType="TextBox" BasedOn="{StaticResource Memo.Island}">
+    <Setter Property="FontSize" Value="{DynamicResource F.Body}"/><Setter Property="Foreground" Value="{StaticResource Doc.Ink}"/><Setter Property="CaretBrush" Value="{StaticResource Doc.Ink}"/>
+    <Setter Property="TextBlock.LineHeight" Value="{DynamicResource F.Body.LineHeight}"/><Setter Property="Padding" Value="4,5"/><Setter Property="MinHeight" Value="30"/><Setter Property="VerticalContentAlignment" Value="Center"/><Setter Property="AcceptsTab" Value="False"/>
+    <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="TextBox"><Border Background="{TemplateBinding Background}"><ScrollViewer x:Name="PART_ContentHost" Focusable="False" VerticalAlignment="{TemplateBinding VerticalContentAlignment}"/></Border></ControlTemplate></Setter.Value></Setter>
+  </Style>
+  <Style x:Key="Plan.BoxOne" TargetType="TextBox" BasedOn="{StaticResource Plan.Box}"><Setter Property="AcceptsReturn" Value="False"/></Style>
+  <Style x:Key="Plan.BoxInline" TargetType="TextBox" BasedOn="{StaticResource Plan.BoxOne}"><Setter Property="Padding" Value="0"/><Setter Property="MinHeight" Value="20"/><Setter Property="MinWidth" Value="72"/><Setter Property="TextWrapping" Value="NoWrap"/></Style>
+  <Style x:Key="Plan.EditFrame" TargetType="Border"><Setter Property="Background" Value="{DynamicResource B.Bg.Subtle}"/><Setter Property="BorderBrush" Value="{DynamicResource B.Accent}"/><Setter Property="BorderThickness" Value="2"/></Style>
+  <Style x:Key="Plan.EditFrame.Error" TargetType="Border"><Setter Property="Background" Value="{DynamicResource B.Bg.Surface}"/><Setter Property="BorderBrush" Value="{DynamicResource B.Status.Error.Icon}"/><Setter Property="BorderThickness" Value="2"/></Style>
+  <DataTemplate x:Key="Plan.Editor">
+    <Grid>
+      <Border x:Name="Frame" Style="{DynamicResource Plan.EditFrame}"/>
+      <Canvas x:Name="Marks" IsHitTestVisible="False" ClipToBounds="True"/>
+      <TextBox x:Name="Box" Style="{DynamicResource Plan.Box}"/>
+    </Grid>
+  </DataTemplate>
+  <!-- 작업 일자: 글 + 요일, 오른쪽에 오류(아이콘 + 한 줄) · 달력. 오류도 같은 줄이라 표가 밀리지 않는다 -->
+  <Style x:Key="Plan.DateError" TargetType="TextBlock" BasedOn="{StaticResource T.Sub}"><Setter Property="Foreground" Value="{DynamicResource B.Status.Error.Text}"/><Setter Property="VerticalAlignment" Value="Center"/><Setter Property="TextWrapping" Value="NoWrap"/><Setter Property="TextTrimming" Value="CharacterEllipsis"/><Setter Property="Margin" Value="4,0,0,0"/></Style>
+  <Style x:Key="Plan.DateButton" TargetType="Button" BasedOn="{StaticResource Btn.Icon}"><Setter Property="Width" Value="24"/><Setter Property="Height" Value="24"/><Setter Property="Margin" Value="4,0,4,0"/><Setter Property="VerticalAlignment" Value="Center"/></Style>
+  <Style x:Key="Plan.DateGlyph" TargetType="TextBlock" BasedOn="{StaticResource T.Icon}"><Setter Property="FontSize" Value="{DynamicResource F.Body}"/></Style>
+  <Style x:Key="Plan.DateWeekday" TargetType="TextBlock" BasedOn="{StaticResource Plan.Text}"><Setter Property="Foreground" Value="{DynamicResource B.Text.Tertiary}"/><Setter Property="VerticalAlignment" Value="Center"/><Setter Property="Margin" Value="4,0,0,0"/><Setter Property="TextWrapping" Value="NoWrap"/></Style>
+  <DataTemplate x:Key="Plan.DateEditor">
+    <Grid>
+      <Border x:Name="Frame" Style="{DynamicResource Plan.EditFrame}"/>
+      <Grid>
+        <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+        <TextBox x:Name="Box" Style="{DynamicResource Plan.BoxOne}" TextWrapping="NoWrap" MaxWidth="160"/>
+        <TextBlock x:Name="Weekday" Grid.Column="1" Style="{DynamicResource Plan.DateWeekday}"/>
+        <DockPanel x:Name="Side" Grid.Column="2" HorizontalAlignment="Right" VerticalAlignment="Center" Visibility="Collapsed" Margin="8,0,0,0">
+          <TextBlock DockPanel.Dock="Left" Text="&#xEB90;" Style="{DynamicResource Plan.StateIcon}"/><TextBlock x:Name="Error" Style="{DynamicResource Plan.DateError}"/>
+        </DockPanel>
+        <Button x:Name="Pick" Grid.Column="3" Style="{DynamicResource Plan.DateButton}" ToolTip="달력에서 고르기" AutomationProperties.Name="달력에서 고르기"><TextBlock Text="&#xE787;" Style="{DynamicResource Plan.DateGlyph}"/></Button>
+      </Grid>
+      <Popup x:Name="Picker" StaysOpen="False" AllowsTransparency="True" Placement="Bottom" PopupAnimation="None"/>
+    </Grid>
+  </DataTemplate>
+  <DataTemplate x:Key="Plan.DateView">
+    <Grid>
+      <Button x:Name="View" Style="{DynamicResource Plan.Cell}"><TextBlock x:Name="Text" Style="{DynamicResource Plan.Text}" TextWrapping="NoWrap"/></Button>
+      <Border x:Name="Frame" Style="{DynamicResource Plan.EditFrame.Error}" Background="Transparent" IsHitTestVisible="False" Visibility="Collapsed"/>
+      <StackPanel x:Name="Side" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center" IsHitTestVisible="False" Visibility="Collapsed" Margin="0,0,10,0">
+        <TextBlock Text="&#xEB90;" Style="{DynamicResource Plan.StateIcon}"/><TextBlock x:Name="Error" Style="{DynamicResource Plan.DateError}"/>
+      </StackPanel>
+    </Grid>
+  </DataTemplate>
+  <!-- 단계 다루기: 왼쪽 여백의 손잡이 · 줄 사이 + · 넣을 자리 선. 문서 위 캔버스에 하나씩만 두고 옮겨 다닌다 -->
+  <Style x:Key="Plan.Grip" TargetType="Thumb">
+    <Setter Property="Width" Value="20"/><Setter Property="Height" Value="28"/><Setter Property="Cursor" Value="SizeNS"/><Setter Property="Focusable" Value="False"/><Setter Property="Background" Value="{DynamicResource B.Fill.Hover.Surface}"/>
+    <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Thumb">
+      <Border Background="{TemplateBinding Background}" CornerRadius="{DynamicResource F.Radius.Control}">
+        <UniformGrid Columns="2" Rows="3" Width="12" Height="18" HorizontalAlignment="Center" VerticalAlignment="Center">
+          <Ellipse Width="3" Height="3" Fill="{DynamicResource B.Text.Secondary}"/><Ellipse Width="3" Height="3" Fill="{DynamicResource B.Text.Secondary}"/><Ellipse Width="3" Height="3" Fill="{DynamicResource B.Text.Secondary}"/>
+          <Ellipse Width="3" Height="3" Fill="{DynamicResource B.Text.Secondary}"/><Ellipse Width="3" Height="3" Fill="{DynamicResource B.Text.Secondary}"/><Ellipse Width="3" Height="3" Fill="{DynamicResource B.Text.Secondary}"/>
+        </UniformGrid>
+      </Border>
+    </ControlTemplate></Setter.Value></Setter>
+    <Style.Triggers><Trigger Property="IsMouseOver" Value="True"><Setter Property="Background" Value="{DynamicResource B.Fill.Pressed.Surface}"/></Trigger><Trigger Property="IsDragging" Value="True"><Setter Property="Background" Value="{DynamicResource B.Bg.Selected}"/></Trigger></Style.Triggers>
+  </Style>
+  <Style x:Key="Plan.Plus" TargetType="Button" BasedOn="{StaticResource Btn.Icon}">
+    <Setter Property="Width" Value="24"/><Setter Property="Height" Value="24"/><Setter Property="FontFamily" Value="{DynamicResource Font.Icon}"/><Setter Property="FontSize" Value="{DynamicResource F.Caption}"/><Setter Property="Content" Value="&#xE710;"/><Setter Property="Background" Value="{DynamicResource B.Fill.Hover.Surface}"/><Setter Property="Focusable" Value="False"/><Setter Property="ClickMode" Value="Press"/>
+    <Style.Triggers><Trigger Property="IsMouseOver" Value="True"><Setter Property="Background" Value="{DynamicResource B.Accent}"/><Setter Property="Foreground" Value="{DynamicResource B.OnAccent}"/></Trigger></Style.Triggers>
+  </Style>
+  <Style x:Key="Plan.InsertLine" TargetType="Border"><Setter Property="Height" Value="2"/><Setter Property="Background" Value="{DynamicResource B.Accent}"/><Setter Property="IsHitTestVisible" Value="False"/></Style>
+  <!-- @ 메뉴: 메뉴(7절)와 같은 줄. 오른쪽에 단계 번호 · 넣을 값. 첫 고정 항목 위에 구분선 -->
+  <Style x:Key="Plan.Suggest" TargetType="Border" BasedOn="{StaticResource Memo.Suggest}"><Setter Property="MinWidth" Value="300"/></Style>
+  <DataTemplate x:Key="Plan.SuggestItem">
+    <DockPanel><TextBlock DockPanel.Dock="Right" Text="{Binding Note}" Style="{DynamicResource T.CaptionMuted}" Margin="12,0,0,0" VerticalAlignment="Center" TextWrapping="NoWrap"/><TextBlock Text="{Binding Label}" Style="{DynamicResource T.Body}" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/></DockPanel>
+  </DataTemplate>
+  <Style x:Key="Plan.SuggestRow" TargetType="ListBoxItem">
+    <Setter Property="MinHeight" Value="{DynamicResource F.Height.Control}"/><Setter Property="Padding" Value="12,0"/><Setter Property="Background" Value="Transparent"/><Setter Property="Focusable" Value="False"/><Setter Property="Cursor" Value="Hand"/><Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+    <Setter Property="AutomationProperties.Name" Value="{Binding Label}"/>
+    <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ListBoxItem">
+      <StackPanel><Border x:Name="Line" Height="1" Margin="8,4" Background="{DynamicResource B.Border.Muted}" Visibility="Collapsed"/>
+        <Border Background="{TemplateBinding Background}" CornerRadius="{DynamicResource F.Radius.Control}" MinHeight="{TemplateBinding MinHeight}" Padding="{TemplateBinding Padding}"><ContentPresenter VerticalAlignment="Center"/></Border></StackPanel>
+      <ControlTemplate.Triggers><DataTrigger Binding="{Binding Line}" Value="True"><Setter TargetName="Line" Property="Visibility" Value="Visible"/></DataTrigger></ControlTemplate.Triggers>
+    </ControlTemplate></Setter.Value></Setter>
+    <Style.Triggers><Trigger Property="IsMouseOver" Value="True"><Setter Property="Background" Value="{DynamicResource B.Fill.Hover.Surface}"/></Trigger><Trigger Property="IsSelected" Value="True"><Setter Property="Background" Value="{DynamicResource B.Fill.Hover.Surface}"/></Trigger></Style.Triggers>
+  </Style>
+  <Style x:Key="Plan.SuggestList" TargetType="ListBox" BasedOn="{StaticResource List}"><Setter Property="ItemContainerStyle" Value="{StaticResource Plan.SuggestRow}"/><Setter Property="ItemTemplate" Value="{StaticResource Plan.SuggestItem}"/><Setter Property="MaxHeight" Value="336"/></Style>
+
+  <!-- 오른쪽 카드: 확인 · 단계를 오가는 단추(시안: 옅은 바탕 안에서 고른 것만 흰 면 + 선), 확인 묶음, 목차 -->
+  <Style x:Key="Plan.SideTabs" TargetType="Border"><Setter Property="Background" Value="{DynamicResource B.Bg.Subtle}"/><Setter Property="CornerRadius" Value="{DynamicResource F.Radius.Control}"/><Setter Property="HorizontalAlignment" Value="Left"/><Setter Property="VerticalAlignment" Value="Center"/><Setter Property="Margin" Value="8,0,0,0"/></Style>
+  <Style x:Key="Plan.SideTab" TargetType="RadioButton" BasedOn="{StaticResource Seg}">
+    <Setter Property="Foreground" Value="{DynamicResource B.Text.Secondary}"/><Setter Property="BorderBrush" Value="Transparent"/><Setter Property="BorderThickness" Value="1"/>
+    <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="RadioButton"><Border Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="{DynamicResource F.Radius.Control}" Padding="{TemplateBinding Padding}"><ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" RecognizesAccessKey="False"/></Border></ControlTemplate></Setter.Value></Setter>
+    <Style.Triggers><Trigger Property="IsChecked" Value="True"><Setter Property="Background" Value="{DynamicResource B.Bg.Surface}"/><Setter Property="BorderBrush" Value="{DynamicResource B.Border.Strong}"/><Setter Property="Foreground" Value="{DynamicResource B.Text.Primary}"/></Trigger></Style.Triggers>
+  </Style>
+  <Style x:Key="Plan.SideTabCount" TargetType="TextBlock" BasedOn="{StaticResource T.CaptionMuted}"><Setter Property="Margin" Value="6,0,0,0"/><Setter Property="VerticalAlignment" Value="Center"/></Style>
+  <Style x:Key="Plan.Checks" TargetType="StackPanel"><Setter Property="Margin" Value="16,0,16,16"/></Style>
+  <Style x:Key="Plan.CheckLine" TargetType="Border"><Setter Property="Height" Value="1"/><Setter Property="Margin" Value="0,8"/><Setter Property="Background" Value="{DynamicResource B.Border.Muted}"/></Style>
+  <Style x:Key="Plan.CheckHead" TargetType="DockPanel"><Setter Property="MinHeight" Value="{DynamicResource F.Height.Control}"/></Style>
+  <Style x:Key="Plan.CheckIcon" TargetType="TextBlock" BasedOn="{StaticResource T.Icon}"><Setter Property="FontSize" Value="{DynamicResource F.Body}"/><Setter Property="Margin" Value="0,0,8,0"/><Setter Property="Foreground" Value="{DynamicResource B.Status.Success.Icon}"/></Style>
+  <Style x:Key="Plan.CheckIcon.warning" TargetType="TextBlock" BasedOn="{StaticResource Plan.CheckIcon}"><Setter Property="Foreground" Value="{DynamicResource B.Status.Warning.Icon}"/></Style>
+  <Style x:Key="Plan.CheckIcon.error" TargetType="TextBlock" BasedOn="{StaticResource Plan.CheckIcon}"><Setter Property="Foreground" Value="{DynamicResource B.Status.Error.Icon}"/></Style>
+  <Style x:Key="Plan.CheckTitle" TargetType="TextBlock" BasedOn="{StaticResource T.H2}"><Setter Property="VerticalAlignment" Value="Center"/><Setter Property="TextWrapping" Value="NoWrap"/><Setter Property="TextTrimming" Value="CharacterEllipsis"/></Style>
+  <Style x:Key="Plan.CheckCount" TargetType="TextBlock" BasedOn="{StaticResource T.CaptionMuted}"><Setter Property="VerticalAlignment" Value="Center"/><Setter Property="Margin" Value="8,0,0,0"/></Style>
+  <Style x:Key="Plan.CheckNote" TargetType="TextBlock" BasedOn="{StaticResource T.CaptionMuted}"><Setter Property="Margin" Value="22,6,0,6"/></Style>
+  <Style x:Key="Plan.CheckRow" TargetType="Button" BasedOn="{StaticResource Btn}">
+    <Setter Property="MinHeight" Value="{DynamicResource F.Height.Compact}"/><Setter Property="Padding" Value="8,0"/><Setter Property="Margin" Value="14,0,-8,0"/><Setter Property="Background" Value="Transparent"/><Setter Property="BorderThickness" Value="0"/><Setter Property="FocusVisualStyle" Value="{StaticResource Focus.Inside}"/>
+    <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Button"><Border Background="{TemplateBinding Background}" CornerRadius="{DynamicResource F.Radius.Control}" Padding="{TemplateBinding Padding}"><ContentPresenter HorizontalAlignment="Stretch" VerticalAlignment="Center"/></Border></ControlTemplate></Setter.Value></Setter>
+  </Style>
+  <DataTemplate x:Key="Plan.CheckRowBody">
+    <Grid>
+      <Button x:Name="Row" Style="{DynamicResource Plan.CheckRow}">
+        <DockPanel><TextBlock x:Name="Place" DockPanel.Dock="Left" Style="{DynamicResource T.CaptionMuted}" MinWidth="48" VerticalAlignment="Center" TextWrapping="NoWrap"/><TextBlock x:Name="Text" Style="{DynamicResource T.Body}" Margin="8,0,0,0" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/></DockPanel>
+      </Button>
+      <Button x:Name="Allow" Style="{DynamicResource Plan.CheckAllow}" Content="괜찮음"/>
+    </Grid>
+  </DataTemplate>
+  <!-- 줄에 올리거나 줄 · 이 단추에 포커스가 있을 때만 보인다. 자리를 잡아 두어 나타날 때 줄이 흔들리지 않는다 -->
+  <Style x:Key="Plan.CheckAllow" TargetType="Button" BasedOn="{StaticResource Btn.Link}">
+    <Setter Property="HorizontalAlignment" Value="Right"/><Setter Property="Margin" Value="0,0,-8,0"/><Setter Property="Padding" Value="8,0"/><Setter Property="Background" Value="{DynamicResource B.Fill.Hover.Surface}"/><Setter Property="Opacity" Value="0"/>
+    <Style.Triggers>
+      <DataTrigger Binding="{Binding IsMouseOver, RelativeSource={RelativeSource AncestorType=Grid}}" Value="True"><Setter Property="Opacity" Value="1"/></DataTrigger>
+      <DataTrigger Binding="{Binding IsKeyboardFocusWithin, RelativeSource={RelativeSource AncestorType=Grid}}" Value="True"><Setter Property="Opacity" Value="1"/></DataTrigger>
+    </Style.Triggers>
+  </Style>
+  <Style x:Key="Plan.CheckAll" TargetType="Button" BasedOn="{StaticResource Btn}"><Setter Property="HorizontalAlignment" Value="Left"/><Setter Property="Margin" Value="22,4,0,4"/></Style>
+  <Style x:Key="Plan.CheckMore" TargetType="Button" BasedOn="{StaticResource Btn.Link}"><Setter Property="HorizontalAlignment" Value="Left"/><Setter Property="Padding" Value="8,0"/><Setter Property="Margin" Value="14,0,0,0"/></Style>
+  <Style x:Key="Plan.BuildTitle" TargetType="TextBlock" BasedOn="{StaticResource Plan.CheckTitle}"><Setter Property="Margin" Value="0,6"/></Style>
+  <Style x:Key="Plan.BuildRow" TargetType="Border"><Setter Property="MinHeight" Value="{DynamicResource F.Height.Row2}"/><Setter Property="Margin" Value="-12,0"/><Setter Property="Padding" Value="12,6"/><Setter Property="BorderBrush" Value="{DynamicResource B.Border.Muted}"/><Setter Property="BorderThickness" Value="0,0,0,1"/></Style>
+  <Style x:Key="Plan.Outline" TargetType="ListBox" BasedOn="{StaticResource List}"><Setter Property="Margin" Value="8,0,8,8"/><Setter Property="ItemContainerStyle" Value="{DynamicResource Plan.OutlineRow}"/><Setter Property="ItemTemplate" Value="{DynamicResource Plan.OutlineItem}"/></Style>
+  <Style x:Key="Plan.OutlineRow" TargetType="ListBoxItem" BasedOn="{StaticResource Row}">
+    <Setter Property="MinHeight" Value="{DynamicResource F.Height.Compact}"/><Setter Property="Padding" Value="8,0"/><Setter Property="BorderThickness" Value="0"/><Setter Property="AutomationProperties.Name" Value="{Binding Name}"/>
+    <Style.Triggers><DataTrigger Binding="{Binding IsHead}" Value="True"><Setter Property="IsEnabled" Value="False"/><Setter Property="Background" Value="Transparent"/><Setter Property="Cursor" Value="Arrow"/></DataTrigger></Style.Triggers>
+  </Style>
+  <DataTemplate x:Key="Plan.OutlineItem">
+    <Grid>
+      <TextBlock x:Name="HeadText" Text="{Binding Title}" Style="{DynamicResource T.CaptionMuted}" Margin="4,0,0,0" VerticalAlignment="Center" Visibility="Collapsed"/>
+      <DockPanel x:Name="BodyPanel"><TextBlock DockPanel.Dock="Left" Text="{Binding Number}" Style="{DynamicResource T.CaptionMuted}" MinWidth="20" TextAlignment="Right" VerticalAlignment="Center"/><TextBlock x:Name="TitleText" Text="{Binding Title}" Style="{DynamicResource T.Body}" Margin="8,0,0,0" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" ToolTip="{Binding Title}"/></DockPanel>
+    </Grid>
+    <DataTemplate.Triggers>
+      <DataTrigger Binding="{Binding IsHead}" Value="True"><Setter TargetName="HeadText" Property="Visibility" Value="Visible"/><Setter TargetName="BodyPanel" Property="Visibility" Value="Collapsed"/></DataTrigger>
+      <DataTrigger Binding="{Binding Faint}" Value="True"><Setter TargetName="TitleText" Property="Foreground" Value="{DynamicResource B.Text.Tertiary}"/></DataTrigger>
+    </DataTemplate.Triggers>
+  </DataTemplate>
+  <!-- 날짜 고르기(New-WtDayPicker): 해 · 달 고르기와 같은 면, 작은 달력과 같은 날짜 칸 -->
+  <Style x:Key="Picker.Week" TargetType="UniformGrid"><Setter Property="Columns" Value="7"/><Setter Property="Height" Value="20"/></Style>
+  <Style x:Key="Picker.DayCircle" TargetType="Border"><Setter Property="Width" Value="22"/><Setter Property="Height" Value="22"/><Setter Property="CornerRadius" Value="11"/></Style>
   <PopupAnimation x:Key="{x:Static SystemParameters.MenuPopupAnimationKey}">None</PopupAnimation>
   <PopupAnimation x:Key="{x:Static SystemParameters.ToolTipPopupAnimationKey}">None</PopupAnimation>
   <Style x:Key="ToolTip" TargetType="ToolTip">
@@ -4006,6 +4325,92 @@ function Get-WtCapturePlacement([System.Windows.Rect]$WorkArea, [double]$Width =
     [System.Windows.Point]::new($left, $top)
 }
 Export-ModuleMember -Function New-WtCaptureWindow, Get-WtCapturePlacement
+
+# 날짜 고르기. $Popup은 화면 안에 둔 Popup(창의 테마 자원을 물려받게)이고, 고르면 닫고 & $OnPick ([datetime])을 부른다.
+# 쉬는 날 · 휴가 표시와 툴팁은 작은 달력과 같은 조회(Get-WtCalendarItems · Get-WtCalendarMark)다. 키: Esc 닫기, PageUp · PageDown 달 이동, 화살표 · Tab · Enter
+function New-WtDayPicker($Popup, [scriptblock]$OnPick) {
+    $picker = @{ Popup = $Popup; OnPick = $OnPick; Month = [datetime]::Today; Selected = $null; Today = [datetime]::Today; Days = [System.Collections.Generic.List[object]]::new(); MonthText = $null }
+    $panel = [System.Windows.Controls.Border]::new(); Set-WtStyle $panel 'Picker.Panel'; $panel.Tag = $picker
+    $col = New-WtStack
+    $head = [System.Windows.Controls.DockPanel]::new(); Set-WtStyle $head 'Picker.Head'
+    foreach ($step in -1, 1) {
+        $tip = if ($step -lt 0) { '이전 달 (PageUp)' } else { '다음 달 (PageDown)' }
+        $b = New-WtButton '' -Kind Icon -Icon $(if ($step -lt 0) { 0xE76B } else { 0xE76C }) -ToolTip $tip
+        [System.Windows.Automation.AutomationProperties]::SetName($b, $tip)
+        $b.Tag = @{ Picker = $picker; Step = $step }
+        $b.Add_Click({ param($s, $e) $s.Tag.Picker.Month = $s.Tag.Picker.Month.AddMonths($s.Tag.Step); Update-WtDayPicker $s.Tag.Picker })
+        [System.Windows.Controls.DockPanel]::SetDock($b, $(if ($step -lt 0) { 'Left' } else { 'Right' }))
+        [void]$head.Children.Add($b)
+    }
+    $picker.MonthText = New-WtText '' 'Picker.Year'; [void]$head.Children.Add($picker.MonthText)
+    $week = [System.Windows.Controls.Primitives.UniformGrid]::new(); Set-WtStyle $week 'Picker.Week'
+    foreach ($name in '일', '월', '화', '수', '목', '금', '토') { $text = New-WtText $name 'T.CaptionMuted'; $text.TextAlignment = 'Center'; [void]$week.Children.Add($text) }
+    $grid = [System.Windows.Controls.Primitives.UniformGrid]::new(); $grid.Columns = 7; $grid.Rows = 6
+    [System.Windows.Input.KeyboardNavigation]::SetDirectionalNavigation($grid, [System.Windows.Input.KeyboardNavigationMode]::Contained)
+    for ($i = 0; $i -lt 42; $i++) {
+        $b = [System.Windows.Controls.Button]::new(); Set-WtStyle $b 'Home.CalendarDay'
+        $circle = [System.Windows.Controls.Border]::new(); Set-WtStyle $circle 'Picker.DayCircle'
+        $number = New-WtText '' 'T.Sub'; $number.TextAlignment = 'Center'; $number.VerticalAlignment = 'Center'
+        $circle.Child = $number; $b.Content = $circle
+        $day = @{ Picker = $picker; Date = [datetime]::Today; Button = $b; Circle = $circle; Number = $number }
+        $b.Tag = $day
+        $b.Add_Click({ param($s, $e) $p = $s.Tag.Picker; $p.Popup.IsOpen = $false; & $p.OnPick $s.Tag.Date })
+        [void]$grid.Children.Add($b); $picker.Days.Add($day)
+    }
+    $todayLink = New-WtButton '오늘' -Kind Link; Set-WtStyle $todayLink 'Picker.Today'; $todayLink.Tag = $picker
+    $todayLink.Add_Click({ param($s, $e) $p = $s.Tag; $p.Popup.IsOpen = $false; & $p.OnPick $p.Today })
+    foreach ($x in $head, $week, $grid, $todayLink) { [void]$col.Children.Add($x) }
+    $panel.Child = $col
+    $panel.Add_PreviewKeyDown({ param($s, $e) if (Invoke-WtDayPickerKey $s.Tag $e.Key) { $e.Handled = $true } })
+    $Popup.Child = $panel
+    $picker
+}
+function Invoke-WtDayPickerKey($Picker, $Key) {
+    if ($Key -eq [System.Windows.Input.Key]::Escape) { $Picker.Popup.IsOpen = $false; return $true }
+    $step = Get-WtPageStep $Key
+    if (-not $step) { return $false }
+    $Picker.Month = $Picker.Month.AddMonths($step); Update-WtDayPicker $Picker
+    $true
+}
+function Update-WtDayPicker($Picker) {
+    $first = [datetime]::new($Picker.Month.Year, $Picker.Month.Month, 1)
+    $start = $first.AddDays(-[int]$first.DayOfWeek)
+    $Picker.MonthText.Text = Format-WtDate $first 'yyyy년 M월'
+    $calendar = Get-WtCalendarItems -From $start -To $start.AddDays(41)
+    for ($i = 0; $i -lt 42; $i++) {
+        $day = $Picker.Days[$i]; $date = $start.AddDays($i); $day.Date = $date
+        $mark = Get-WtCalendarMark $date $calendar.Items
+        $inMonth = $date.Month -eq $first.Month; $chosen = $null -ne $Picker.Selected -and $date -eq $Picker.Selected.Date
+        $painted = $inMonth -and $mark.Kind
+        $day.Number.Text = [string]$date.Day
+        Set-WtResource $day.Number FontWeight $(if ($date -eq $Picker.Today.Date) { 'F.BodyStrong.Weight' } else { 'F.Caption.Weight' })
+        Set-WtResource $day.Number Foreground $(if ($chosen) { 'B.OnAccent' } elseif (-not $inMonth) { 'B.Text.Disabled' } elseif ($painted) { $mark.Fore } elseif ($date.DayOfWeek -in 'Saturday', 'Sunday') { 'B.Text.Tertiary' } else { 'B.Text.Primary' })
+        if ($chosen) { Set-WtResource $day.Circle Background 'B.Accent' } elseif ($painted) { Set-WtResource $day.Circle Background $mark.Back } else { $day.Circle.ClearValue([System.Windows.Controls.Border]::BackgroundProperty) }
+        $label = Format-WtDate $date 'M월 d일 dddd'
+        $day.Button.ToolTip = if ($mark.ToolTip) { "$label`n$($mark.ToolTip)" } else { $label }
+        [System.Windows.Automation.AutomationProperties]::SetName($day.Button, (ConvertTo-WtDateText $date))
+    }
+}
+# 고른 날($Selected, 없으면 오늘)의 달로 열고 그 날 칸에 포커스를 둔다
+function Open-WtDayPicker($Picker, $Selected, [datetime]$Today) {
+    $Picker.Selected = $Selected; $Picker.Today = $Today
+    $Picker.Month = if ($null -ne $Selected) { $Selected } else { $Today }
+    Update-WtDayPicker $Picker
+    $Picker.Popup.IsOpen = $true
+    $want = if ($null -ne $Selected) { $Selected.Date } else { $Today.Date }
+    $target = @($Picker.Days | Where-Object { $_.Date -eq $want })[0].Button
+    [void]$target.Dispatcher.BeginInvoke([System.Windows.Threading.DispatcherPriority]::Input, [Action]({ [void]$target.Focus() }.GetNewClosure()))
+}
+
+# 작업계획서 표의 고정 폭 열을 글자 크기 배율만큼 넓히거나 좁힌다(디자인 7절 표와 같은 규칙). 기준 폭은 스타일 사전의 Plan.Col.*
+function Set-WtPlanColumns($Root) {
+    $scale = Get-WtFontScale
+    $styles = Get-WtStyleDictionary
+    foreach ($name in 'Label', 'Side', 'Sign', 'Step', 'Time', 'Who') {
+        $Root.Resources["Plan.Col.$name"] = [System.Windows.GridLength]::new([Math]::Round($styles["Plan.Col.$name"].Value * $scale))
+    }
+}
+Export-ModuleMember -Function New-WtDayPicker, Update-WtDayPicker, Open-WtDayPicker, Invoke-WtDayPickerKey, Set-WtPlanColumns
 
 # 기본 컨트롤이 먼저 처리한 Esc는 창에 오지 않는다. 남아 있는 펼침만 한 번 닫는다.
 function Close-WtOpenTransient($Root) {

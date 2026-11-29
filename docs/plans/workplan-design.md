@@ -3,7 +3,7 @@
 WorkTool 업무 탭에서 작업계획서를 문서 위에서 바로 고치고 docx로 만드는 기능의 설계입니다.
 날짜를 잘못 적거나 단계 번호가 어긋난 채로 내는 일을 막는 것이 목적입니다.
 
-- 상태: 시안(2026-11-29 승호 「시안대로」)과 판 1 계산(`WorkplanData.psm1`)까지 있습니다. 화면은 아직 없습니다.
+- 상태: 시안(2026-11-29 승호 「시안대로」), 판 1 계산(`WorkplanData.psm1`), 판 2 업무 탭 틀, 판 3 화면(`Workplan.psm1` · `WorkplanDoc.psm1` · `WorkplanSide.psm1`)까지 있습니다. docx 만들기(판 4)는 아직 없고 단추는 비활성입니다. 시안과 다르게 만든 것은 아래 「화면에서 정한 것」에 있습니다.
 - 함께 볼 것: 지금 업무 탭은 [업무 탭 설계](workflows-design.md), 저장 공통 규칙은 [일정 · 근태 데이터 설계 1장](schedule-attendance-design.md#1-공통-규칙-모든-저장소-파일), 탭을 더하는 법은 [WPF README](../../apps/WorkTool/wpf/README.md#탭애드온-더하기--빼기)에 있습니다.
 
 ## 용어
@@ -51,6 +51,23 @@ WorkTool 업무 탭에서 작업계획서를 문서 위에서 바로 고치고 d
 - 지난 날짜는 칸에 바로 오류로 보입니다. 그래도 `docx 만들기`를 누르면 한 번 묻습니다.
 - 날짜가 아닌 글은 저장하지 않고, 칸에 오류만 보입니다.
 
+### 화면에서 정한 것
+
+시안에 없거나 시안과 다르게 만든 것입니다(판 3, 2026-11-29). 크기 · 색은 [디자인 README](../../apps/WorkTool/design/README.md)의 「작업계획서 모듈」에 있습니다.
+
+- 고치는 칸은 보통 `TextBox` 하나입니다. 칸 안에 진짜 칩을 넣지 않고, 고치는 동안 자리표는 `{작업일8}` · `{1단계}` 글자 + 글 뒤의 옅은 바탕으로 보입니다. 한글 조합이 꼬이는 것을 도구로 확인할 수 없어서입니다. 그래서 고치는 동안은 단계 이름도 다른 줄과 같은 글꼴 · 색입니다(시안은 파란 굵은 글자).
+- 보는 칸의 칩은 글자 바탕만 칠합니다(시안은 모서리 2 · 좌우 3). 인라인 코드와 같은 방식이고 60단계 600줄에서도 가볍습니다.
+- `사전 준비`는 구분 · 이유 · 영향과 같은 표의 마지막 줄입니다. `중단 및 원복 계획`은 판단 기준 · 복구 절차 · 협조 및 통보 · 결정 시한 순서입니다(저장 칸 순서).
+- 이름 열은 82가 아니라 88입니다. `협조 및 통보`가 82에서는 칸에 꽉 찹니다.
+- 구간은 번호 아래의 구간 글을 누르거나 우클릭 `구간 ›`으로 바꿉니다.
+- `단계 추가` 단추는 맨 뒤에 넣습니다. 중간에 넣는 것은 줄 사이 `+`와 우클릭입니다.
+- 줄 사이 `+`는 왼쪽 여백 · 단계 칸에 마우스를 올렸을 때만 보입니다. 줄마다 늘 보이면 산만합니다.
+- 알림 줄의 `실행 취소`는 그 일만 되돌립니다. 그 뒤에 고친 다른 칸은 합쳐서 그대로 둡니다.
+- 새 계획서의 작성자 · 담당은 설정이 아니라 가장 최근에 고친 계획서의 것입니다(없으면 빈 글). 설정 화면은 만들지 않았습니다.
+- 작업 일자로 읽지 못한 글은 저장하지 않되 칸에 남겨 두고, 남은 채 끝내면 묻습니다. 다른 글은 모두 저장되므로 묻지 않습니다.
+- 작업 일자 줄 아래에는 쉬는 날일 때만 이유 줄을 둡니다. 지난 날짜 · 먼 날은 오른쪽 간격(`86일 지남` · `120일 뒤`)으로 충분합니다.
+- 틀린 요일도 문서에서 오류 바탕으로 칠합니다.
+
 ## 모듈 짜임
 
 업무 탭은 하나로 두고, 그 안에 모듈을 더합니다. 왼쪽 메뉴 아이콘은 늘지 않습니다.
@@ -61,9 +78,12 @@ addons/workflows/
   scripts/              스크립트 모듈 (지금의 Workflows.psm1을 옮김) · 검사
   workplan/             작업계획서 모듈
     WorkplanData.psm1   자료 · 번호 · 자리표 · 확인 (화면 없음)
-    WorkplanDocx.psm1   docx 만들기 (Word COM)
-    Workplan.psm1       화면
-    Test-Workplan.ps1   검사
+    WorkplanDocx.psm1   docx 만들기 (Word COM). 판 4
+    Workplan.psm1       목록 · 저장 · 실행 취소 · 등록
+    WorkplanDoc.psm1    문서와 고치는 칸
+    WorkplanSide.psm1   오른쪽 카드 (확인 · 단계 목차)
+    Test-Workplan.ps1   계산 검사
+    Test-WorkplanView.ps1  화면 검사
     fixtures/           고정 시험 자료
 ```
 
@@ -102,7 +122,7 @@ addons/workflows/
 |---|---|---|---|
 | `time` | 작업 시간 | 하나 | 빈 글 |
 | `target` | 대상 장비 | 여럿 | 빈 글 |
-| `author` · `owner` | 작성자 · 작업 담당 | 하나 | 설정 `workplan.author` · `workplan.owner` |
+| `author` · `owner` | 작성자 · 작업 담당 | 하나 | 가장 최근에 고친 계획서의 것, 없으면 빈 글 |
 | `vendor` | 협력업체 | 하나 | 빈 글 |
 | `dept` | 요청 부서 | 하나 | `[   ]` |
 | `kind` | 작업 구분 | `정기` · `긴급` · `기타` · 빈 글. 다른 값이면 `readonly` | 빈 글 |
@@ -201,7 +221,7 @@ addons/workflows/
 
 집 PC에서 37단계 자료로 시험했을 때 Word 띄우기부터 저장까지 6초 안쪽이었고, 단계 표 모양이 원본과 거의 같았습니다. 결재 칸 · 기본 정보 표 · 머리글 · 쪽 번호는 아직 해 보지 않았습니다.
 
-## 판 1 함수
+## 계산 함수
 
 `WorkplanData.psm1`은 화면 · 설정 · 시계를 부르지 않습니다. 오늘, 앱 시각(`-At`), 쉬는 날 판정, 기호, 기본값은 인자로 받습니다. 인자와 돌려주는 모양은 파일 머리 주석에 있습니다. 계획서를 받는 함수는 받은 것을 고치지 않고 복사본을 돌려줍니다.
 
@@ -218,6 +238,12 @@ addons/workflows/
 | `Find-WtWorkplanIssues -Plan -Today -IsDayOff -BadChars` | 확인 결과 `{ Check, Level, Step, Field, Line, Start, Length, Match, Text }` 목록 |
 | `Set-WtWorkplanAllowed` · `Convert-WtWorkplanIssue` | `괜찮음` · `모두 작업 일자로` · `모두 잇기` |
 | `Get-WtWorkplanFileName -Plan -Existing` | docx 이름과 `n` |
+| `Merge-WtWorkplan -Base -Mine -Theirs` | 두 곳에서 고친 것을 칸마다 합침. 같은 칸이면 내 것, 자리는 `Conflicts` (판 3) |
+| `Find-WtWorkplanEditTokens` · `ConvertTo-WtWorkplanEditOffset` | 고치는 글의 자리표 자리, 저장한 글의 자리 → 고치는 글의 자리 (판 3) |
+| `ConvertFrom-WtWorkplanDateInput -Text -Today` | 작업 일자 칸의 글 → 날짜 (판 3) |
+| `Get-WtWorkplanChecks` · `Get-WtWorkplanCounts` · `Get-WtWorkplanReferences` | 확인의 차례와 성질 · 자리표 수 · 이 단계를 가리키는 참조 수 (판 3) |
+
+판 3에서 더한 것: `Find-WtWorkplanIssues` · `Get-WtWorkplanCounts`의 `-Scope`(표지 또는 단계 하나만), 저장 · 삭제 · 되살리기의 `-Background`(화면이 쓰기를 기다리지 않음), 저장의 `-Owned`(부르는 쪽이 다시 고치지 않는 객체라 통째로 복사하지 않음), `Split-WtWorkplanText`의 `-Numbers`(번호를 한 번만 셈).
 
 ## 저장과 보안
 
@@ -240,5 +266,5 @@ addons/workflows/
 ## 아직 모르는 것
 
 - 업무 PC에서 Word COM 저장이 되는지, DRM이 어떻게 걸리는지. `Test-WordSave.ps1`로 확인합니다.
-- 고치는 칸 안의 자리표 표시와 한글 조합이 함께 잘 도는지. 안 되면 고치는 동안만 `{작업일8}` 글자로 보이고, 칸을 나가면 값으로 보입니다.
+- 고치는 칸의 자리표 바탕 · `@` 메뉴가 실제 한글 조합과 함께 매끄러운지. 검사와 노트북 조작 도구는 조합을 거치지 않아 손으로 쳐 봐야 합니다.
 - 8GB 업무 PC에서의 속도.
