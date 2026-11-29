@@ -317,6 +317,16 @@ try {
     [void](Send-WtTestKey 'Escape')
     $saved = Get-WtTestSaved $main.id
     Assert-WtTest 'WPF 작업계획서 Esc: 초안이 저장된 뒤여도 그 칸만 열 때로 되돌리고 닫는다(다른 칸은 그대로)' ($midFile -ceq '버릴 제목' -and $saved.title -ceq $titleBefore -and $saved.fields.vendor -ceq '그대로 둘 협력업체' -and $null -eq $doc.Edit) "$midFile / $($saved.title)"
+    # 잘못 누른 Esc: 버린 글은 Ctrl+Z로 되찾고 Ctrl+Y로 다시 버린다 (초안을 저장하기 전 · 뒤 모두)
+    $escBack = @(
+        & $mod { Invoke-WtPlanUndo $script:undo $script:redo } | Out-Null; (Get-WtTestPlan).title
+        & $mod { Invoke-WtPlanUndo $script:redo $script:undo } | Out-Null; (Get-WtTestPlan).title -ceq $titleBefore
+        [void](Open-WtTestCell 'a1b2/body'); $bodyBefore = (Get-WtTestBox).Text; (Get-WtTestBox).Text = "$bodyBefore`r`n길게 친 줄"; [void](Send-WtTestKey 'Escape'); (Get-WtTestCellText 'a1b2/body').Contains('길게 친 줄')
+        & $mod { Invoke-WtPlanUndo $script:undo $script:redo } | Out-Null; (Get-WtTestCellText 'a1b2/body').Contains('길게 친 줄'); (Get-WtTestSaved $main.id).steps[0].lines[-1].text
+        & $mod { Invoke-WtPlanUndo $script:redo $script:undo } | Out-Null; (Get-WtTestCellText 'a1b2/body').Contains('길게 친 줄')
+        $count = & $mod { $script:undo.Count }; [void](Open-WtTestCell 'owner'); [void](Send-WtTestKey 'Escape'); (& $mod { $script:undo.Count }) - $count
+    ) -join '|'
+    Assert-WtTest 'WPF 작업계획서 Esc: 잘못 눌러 버린 글은 실행 취소로 되찾는다(안 고친 칸의 Esc는 남기지 않는다)' ($escBack -ceq '버릴 제목|True|False|True|길게 친 줄|False|0') $escBack
     # 쳤다가 도로 지운 글이 초안으로 남지 않는다
     [void](Open-WtTestCell 'owner'); (Get-WtTestBox).Text = '잠깐'
     & $mod { Save-WtPlanDraft }

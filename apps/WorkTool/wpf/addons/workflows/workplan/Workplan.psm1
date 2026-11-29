@@ -305,8 +305,13 @@ function Complete-WtPlanCell([string]$Key, $Value, $Opened) {
     $same = (Get-WtPlanValueKey $Value) -ceq (Get-WtPlanValueKey $Opened)
     Set-WtPlan $next $(if ($same) { $null } else { $before }) @($Key)
 }
-# Esc: 그 칸만 열 때로 (초안을 이미 저장했을 때만 온다)
-function Undo-WtPlanCell([string]$Key, $Opened) { Set-WtPlan (Set-WtPlanCellValue $script:plan $Key $Opened) $null @($Key) }
+# Esc: 그 칸만 열 때로. 버린 글은 실행 취소 한 단위로 남겨 잘못 누른 Esc를 Ctrl+Z로 되찾는다
+function Undo-WtPlanCell([string]$Key, $Opened, $Value) {
+    $openedKey = Get-WtPlanValueKey $Opened
+    $before = if ($null -ne $Value -and (Get-WtPlanValueKey $Value) -cne $openedKey) { Set-WtPlanCellValue $script:plan $Key $Value } else { $null }
+    $next = Set-WtPlanCellValue $script:plan $Key $Opened
+    if ((Find-WtPlanDifference $script:plan $next)) { Set-WtPlan $next $before @($Key) } elseif ($before -and -not [object]::ReferenceEquals($before, $script:plan)) { Add-WtPlanUndo $before }
+}
 
 # 실행 취소 · 다시 실행. 열린 칸이 있으면 칸 안의 것이라 하지 않는다. 만든 파일 기록(builds)은 되돌리지 않는다
 function Invoke-WtPlanUndo($From, $To) {
@@ -916,7 +921,7 @@ function New-WtPlanView {
 
     $doc = New-WtPlanDocument -On @{
         Commit = { param($Key, $Value, $Opened) Complete-WtPlanCell $Key $Value $Opened }
-        Cancel = { param($Key, $Opened) Undo-WtPlanCell $Key $Opened }
+        Cancel = { param($Key, $Opened, $Value) Undo-WtPlanCell $Key $Opened $Value }
         Draft = { $script:typing = $true; Update-WtPlanStatus; foreach ($name in 'Save', 'Check') { $script:timers[$name].Stop(); $script:timers[$name].Start() } }
         Closed = { $script:typing = $false; $script:timers.Save.Stop(); Update-WtPlanStatus }
         Save = { Save-WtPlanDraft }

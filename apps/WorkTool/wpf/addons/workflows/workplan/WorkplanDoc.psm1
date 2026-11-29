@@ -11,7 +11,7 @@
 #
 #   Set-WtPlanDocPlan $plan                        열린 칸의 초안을 저장했다 (아무것도 다시 그리지 않는다)
 #
-# On (모두 선택): Commit { param($Key, $Value, $Opened) } 칸을 닫았고 값이 바뀌었다 · Draft { } 열린 칸의 글이 바뀌었다 · Cancel { param($Key, $Opened) } Esc
+# On (모두 선택): Commit { param($Key, $Value, $Opened) } 칸을 닫았고 값이 바뀌었다 · Draft { } 열린 칸의 글이 바뀌었다 · Cancel { param($Key, $Opened, $Value) } Esc($Value: 버린 글)
 #   Closed { } 칸을 닫았다 · Save { } Ctrl+S · Act { param($What, $Arg) } 단계 다루기 등 · Step { param($Id) } 지금 단계가 바뀌었다
 #   DateText { param($Text) } 못 읽은 작업 일자 글을 남긴다(빈 글이면 지운다)
 #
@@ -827,7 +827,7 @@ function Get-WtPlanDraft {
 }
 
 <#
-열린 칸을 닫는다. 값이 바뀌었으면 On.Commit, Esc(-Cancel)면 On.Cancel으로 열 때의 값을 알린다.
+열린 칸을 닫는다. 값이 바뀌었으면 On.Commit, Esc(-Cancel)면 On.Cancel로 열 때의 값과 버린 값을 알린다.
   -Focus: 닫은 뒤 그 칸(보는 단추)에 포커스. 글을 읽기 전에 포커스를 먼저 옮겨 한글 조합을 끝낸다
 #>
 function Close-WtPlanCell([switch]$Cancel, [switch]$Focus) {
@@ -844,15 +844,16 @@ function Close-WtPlanCell([switch]$Cancel, [switch]$Focus) {
     $session.Final = $text
     $doc.Edit = $null
     $session.Closed = $true
-    $value = $null
+    $value = ConvertFrom-WtPlanBox $session $text
     if ($Cancel) { Invoke-WtPlanOn 'DateText' '' }
     else {
-        $value = ConvertFrom-WtPlanBox $session $text
         if ($cell.Kind -eq 'date') { $doc.DateText = if ($null -eq $value) { $text.Trim() } else { '' }; Invoke-WtPlanOn 'DateText' $doc.DateText }
     }
     if ($Cancel) { $doc.DateText = '' }
     if ([object]::ReferenceEquals($cell.Slot.Child, $session.Root)) { $cell.Slot.Child = $cell.View }
-    if ($Cancel) { if ($session.LastKey -cne $session.OpenedKey) { Invoke-WtPlanOn 'Cancel' $cell.Key, $session.Opened } }
+    if ($Cancel) {
+        if ($session.LastKey -cne $session.OpenedKey -or ($null -ne $value -and (Get-WtPlanValueKey $value) -cne $session.OpenedKey)) { Invoke-WtPlanOn 'Cancel' $cell.Key, $session.Opened, $value }
+    }
     elseif ($null -ne $value) {
         # 열 때와 같아도 그사이 저장한 초안과 다르면 알린다(쳤다가 도로 지운 글이 초안으로 남지 않게)
         $valueKey = Get-WtPlanValueKey $value
