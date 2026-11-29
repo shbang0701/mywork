@@ -1345,8 +1345,8 @@ function Show-WtPlanCaret($Session) {
 function Get-WtPlanSuggestContext($Session, [int]$Caret = $Session.Box.CaretIndex) {
     $box = $Session.Box
     if ($box.SelectionLength) { return }
-    $from = if ($caret -gt 0) { $box.Text.LastIndexOf("`n", $caret - 1) + 1 } else { 0 }
-    $match = $script:suggestQuery.Match($box.Text.Substring($from, $caret - $from))
+    $from = if ($Caret -gt 0) { $box.Text.LastIndexOf("`n", $Caret - 1) + 1 } else { 0 }
+    $match = $script:suggestQuery.Match($box.Text.Substring($from, $Caret - $from))
     if ($match.Success) { @{ Start = $from + $match.Index; Query = $match.Groups[1].Value } }
 }
 
