@@ -821,13 +821,12 @@ function Set-WtPlanListFocus {
 function Set-WtPlanButtonMenu($Button, [scriptblock]$Fill, [switch]$Right) {
     $Button.ContextMenu = New-WtHomePinContextMenu
     $Button.Tag = @{ Fill = $Fill; Right = [bool]$Right }
-    $Button.Add_Click({ param($s, $e) & $s.Tag.Fill $s.ContextMenu; if ($s.ContextMenu.Items.Count) { Protect-WtPlanMenu $s.ContextMenu (Test-WtPlanByMouse); Open-WtButtonMenu $s -Right:$s.Tag.Right } })
+    $Button.Add_Click({ param($s, $e) & $s.Tag.Fill $s.ContextMenu; if ($s.ContextMenu.Items.Count) { Open-WtButtonMenu $s -Right:$s.Tag.Right } })
     $Button.Add_ContextMenuOpening({
             param($s, $e)
             & $s.Tag.Fill $s.ContextMenu
             if (-not $s.ContextMenu.Items.Count) { $e.Handled = $true; return }
             # 키보드(Shift+F10)로 열면 WPF가 단추 가운데에 걸쳐 놓아 창 밖으로 나간다. 누를 때와 같은 자리에 연다
-            Protect-WtPlanMenu $s.ContextMenu ($e.CursorLeft -ge 0)
             if ($e.CursorLeft -lt 0) { $e.Handled = $true; Open-WtButtonMenu $s -Right:$s.Tag.Right }
         })
 }
@@ -849,7 +848,6 @@ function New-WtPlanList {
             $row = if ($box) { $box.DataContext } elseif ($e.CursorLeft -lt 0) { $s.SelectedItem }
             if (-not $row -or $row.IsHead) { $e.Handled = $true; return }
             Update-WtPlanListMenu $s.ContextMenu $row
-            Protect-WtPlanMenu $s.ContextMenu ($e.CursorLeft -ge 0)
         })
     $root = [System.Windows.Controls.DockPanel]::new()
     [System.Windows.Controls.DockPanel]::SetDock($head.Root, 'Top')

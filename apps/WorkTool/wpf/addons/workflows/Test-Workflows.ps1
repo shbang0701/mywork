@@ -416,6 +416,19 @@ try {
         $ask = Get-WtTestAsked
         Assert-WtTest 'WPF 업무 틀 · 셸: 다른 탭에서 끝내다 저장하지 못해 취소하면 업무 탭의 그 모듈을 보인다' ($at -ceq 'frame-other' -and $ok -eq $false -and $back -ceq 'workflows' -and $ask -ceq 'exit|업무 · 가짜 one' -and (Get-WtTestFrame).Part -ceq 'one') "$at → $back / $ask / $((Get-WtTestFrame).Part)"
         $act.Clear(); $log.Clear()
+        # 다른 모듈 · 다른 탭에 다녀와도 보던 스크롤이 그대로다 (모듈 화면도 떼었다 붙인다)
+        $long = @{}
+        Register-WtPart -Parent 'workflows' -Id 'five' -Title '긴 가짜' -Order 50 -NewList { $long.List = [System.Windows.Controls.ListBox]::new(); $long.List.ItemsSource = @(1..200 | ForEach-Object { "줄 $_" }); $long.List }.GetNewClosure() -NewView {
+            $stack = [System.Windows.Controls.StackPanel]::new(); foreach ($n in 1..200) { [void]$stack.Children.Add((New-WtText "글 $n")) }
+            $long.View = [System.Windows.Controls.ScrollViewer]::new(); $long.View.VerticalScrollBarVisibility = 'Auto'; $long.View.Content = $stack; $long.View
+        }.GetNewClosure()
+        $layout = { $keyHost.UpdateLayout(); [System.Windows.Threading.Dispatcher]::CurrentDispatcher.Invoke([Action]{}, [System.Windows.Threading.DispatcherPriority]::ApplicationIdle); $keyHost.UpdateLayout() }
+        [void](& $mod { Select-WtFramePart 'five' }); & $layout
+        $bars = @((Get-WtVisualChild $long.List ([System.Windows.Controls.ScrollViewer])), $long.View)
+        foreach ($bar in $bars) { $bar.ScrollToVerticalOffset(30) }; & $layout
+        $kept = @(foreach ($away in { [void](& $mod { Select-WtFramePart 'four' }); & $layout; [void](& $mod { Select-WtFramePart 'five' }) }, { Select-WtPage 'frame-other'; & $layout; Select-WtPage 'workflows' }) { & $away; & $layout; "$($bars[0].VerticalOffset)/$($bars[1].VerticalOffset)" }) -join ' '
+        Assert-WtTest 'WPF 업무 틀: 다른 모듈 · 다른 탭에 다녀와도 목록과 화면의 보던 스크롤이 그대로다' ($kept -ceq '30/30 30/30') $kept
+        [void](& $mod { Select-WtFramePart 'four' }); $act.Clear(); $log.Clear()
     } finally {
         & $shell { param($s) $script:ui = $s.Ui; $script:current = $s.Current; $script:views = $s.Views; $script:navButtons = $s.Buttons } $savedShell
         if ($source) { $source.RootVisual = $null; $source.Dispose(); $source = $null }

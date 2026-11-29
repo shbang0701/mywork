@@ -2766,8 +2766,17 @@ function Get-WtStyleDictionary {
         # XAML의 EventSetter는 코드 숨김 메서드 이름만 받으므로 스타일을 처음 쓰기 전에 여기서 단다
         $script:styles['Input'].Setters.Add([System.Windows.EventSetter]::new([System.Windows.UIElement]::GotKeyboardFocusEvent,
             [System.Windows.Input.KeyboardFocusChangedEventHandler]{ param($s, $e) Select-WtInputOnTab $s $e }))
+        Register-WtMenuGuard
     }
     $script:styles
+}
+
+# 갈아 끼우는 화면(탭 화면 · 탭 안 모듈 화면)에 스타일 사전을 둔다. 창의 사전만 쓰면 화면을 떼는 순간 스타일이 풀려
+# 스크롤 틀이 새로 만들어지고, 다시 붙였을 때 목록 · 표 · 글 칸이 모두 맨 위로 간다. 화면을 만든 자리에서 한 번 부른다
+function Add-WtViewStyles($View) {
+    if ($View -isnot [System.Windows.FrameworkElement]) { return }
+    $dictionaries = $View.Resources.MergedDictionaries
+    if (-not $dictionaries.Contains((Get-WtStyleDictionary))) { $dictionaries.Add((Get-WtStyleDictionary)) }
 }
 
 # XAML 문자열을 요소로 만든다. 맨 앞 태그에 {NS}를 쓰면 기본 이름공간으로 바뀐다.
@@ -3507,6 +3516,70 @@ function Open-WtButtonMenu($Button, [switch]$Right) {
     $Button.ContextMenu.IsOpen = $true
 }
 
+<#
+키보드로 연 메뉴(Shift+F10 · 단추의 Enter · 하위 메뉴의 →)를 지킨다: 멈춰 있는 마우스 밑에 메뉴가 뜨면 WPF가 그 줄을 먼저 골라,
+↓ ↓ Enter가 엉뚱한 것(삭제)을 누른다. 마우스가 실제로 움직이거나 누를 때까지 메뉴가 마우스를 보지 않게 한다. 마우스로 연 메뉴는 그대로다.
+모든 메뉴의 열림을 한 곳(형식 처리기)에서 받는다. 입력 칸의 기본 메뉴도 들어가고, 메뉴를 만들고 여는 쪽은 할 일이 없다
+#>
+$script:menuGuard = $null   # @{ Menu; Parts(마우스를 보지 않게 한 것: 메뉴 · 하위 메뉴의 펼침); At(마우스 자리); Timer }
+function Register-WtMenuGuard {
+    # 형식 처리기는 프로세스에 한 번만 달 수 있다. 모듈을 다시 불러오면 할 일만 새 모듈 것으로 바꾼다
+    $added = [AppDomain]::CurrentDomain.GetData('WtMenuGuard')
+    [AppDomain]::CurrentDomain.SetData('WtMenuGuard', { param($What, $Source, $EventInfo) Invoke-WtMenuGuard $What $Source $EventInfo })
+    if ($added) { return }
+    $menuType = [System.Windows.Controls.ContextMenu]
+    [System.Windows.EventManager]::RegisterClassHandler($menuType, $menuType::OpenedEvent, [System.Windows.RoutedEventHandler]{ param($s, $e) & ([AppDomain]::CurrentDomain.GetData('WtMenuGuard')) 'open' $s $e })
+    [System.Windows.EventManager]::RegisterClassHandler($menuType, $menuType::ClosedEvent, [System.Windows.RoutedEventHandler]{ param($s, $e) & ([AppDomain]::CurrentDomain.GetData('WtMenuGuard')) 'close' $s $e })
+    [System.Windows.EventManager]::RegisterClassHandler($menuType, [System.Windows.UIElement]::PreviewMouseDownEvent, [System.Windows.Input.MouseButtonEventHandler]{ param($s, $e) & ([AppDomain]::CurrentDomain.GetData('WtMenuGuard')) 'press' $s $e })
+    [System.Windows.EventManager]::RegisterClassHandler([System.Windows.Controls.MenuItem], [System.Windows.Controls.MenuItem]::SubmenuOpenedEvent, [System.Windows.RoutedEventHandler]{ param($s, $e) & ([AppDomain]::CurrentDomain.GetData('WtMenuGuard')) 'sub' $s $e })
+}
+function Invoke-WtMenuGuard([string]$What, $Source, $EventInfo) {
+    $byKeyboard = [System.Windows.Input.InputManager]::Current.MostRecentInputDevice -is [System.Windows.Input.KeyboardDevice]
+    switch ($What) {
+        'open' { Stop-WtMenuGuard; if ($byKeyboard) { Add-WtMenuGuard $Source $Source } }
+        'close' { if ($script:menuGuard -and [object]::ReferenceEquals($script:menuGuard.Menu, $Source)) { Stop-WtMenuGuard } }
+        'sub' {
+            if (-not $byKeyboard -or -not [object]::ReferenceEquals($Source, $EventInfo.OriginalSource)) { return }
+            $owner = $Source
+            while ($owner -and $owner -isnot [System.Windows.Controls.ContextMenu]) { $owner = [System.Windows.LogicalTreeHelper]::GetParent($owner) }
+            $popup = $Source.Template.FindName('PART_Popup', $Source)   # 펼침은 다른 창이라 메뉴를 막아도 막히지 않는다
+            if ($owner -and $popup -and $popup.Child) { Add-WtMenuGuard $owner $popup.Child }
+        }
+        'press' {
+            # 움직이지 않고 눌렀다. 메뉴 위면 이 누름으로 풀고(밖을 누른 것으로 보고 닫히지 않게) 떼는 것으로 항목이 눌린다
+            if (-not $script:menuGuard) { return }
+            $over = @($script:menuGuard.Parts | Where-Object { Test-WtPointerOver $_ }).Count -gt 0
+            Stop-WtMenuGuard
+            if ($over) { $EventInfo.Handled = $true }
+        }
+    }
+}
+function Add-WtMenuGuard($Menu, $Part) {
+    if (-not $script:menuGuard) {
+        $timer = [System.Windows.Threading.DispatcherTimer]::new()
+        $timer.Interval = [TimeSpan]::FromMilliseconds(40)
+        $timer.Add_Tick({ Step-WtMenuGuard })
+        $script:menuGuard = @{ Menu = $Menu; Parts = [System.Collections.Generic.List[object]]::new(); At = (Get-WtPointerPosition); Timer = $timer }
+        $timer.Start()
+    }
+    $Part.IsHitTestVisible = $false
+    $script:menuGuard.Parts.Add($Part)
+}
+function Step-WtMenuGuard { if ($script:menuGuard -and (Get-WtPointerPosition) -ne $script:menuGuard.At) { Stop-WtMenuGuard } }
+function Stop-WtMenuGuard {
+    $guard = $script:menuGuard
+    if (-not $guard) { return }
+    $script:menuGuard = $null
+    $guard.Timer.Stop()
+    foreach ($part in $guard.Parts) { $part.ClearValue([System.Windows.UIElement]::IsHitTestVisibleProperty) }
+}
+# 화면에서의 마우스 자리(요소 기준이면 스크롤 · 펼침 애니메이션에도 바뀐다) · 요소가 마우스 아래인지. 검사는 이 둘을 바꿔 끼운다
+function Get-WtPointerPosition { [System.Windows.Forms.Control]::MousePosition }
+function Test-WtPointerOver($Element) {
+    $at = [System.Windows.Input.Mouse]::GetPosition($Element)
+    $at.X -ge 0 -and $at.Y -ge 0 -and $at.X -lt $Element.ActualWidth -and $at.Y -lt $Element.ActualHeight
+}
+
 # 메뉴 안의 묶음 이름(누를 수 없는 줄)
 function New-WtMenuCaption([string]$Text) {
     $item = [System.Windows.Controls.MenuItem]::new()
@@ -3527,7 +3600,7 @@ Export-ModuleMember -Function New-WtMonthPicker, Update-WtMonthPicker, Open-WtMo
 Export-ModuleMember -Function Get-WtUiWorkBudget, New-WtPollTimer, New-WtTaskGrid, New-WtTaskPage, New-WtModal, Read-WtName, Read-WtSaveChoice, Set-WtInputError, Get-WtFormState, New-WtMinuteInput, New-WtContextMenu, New-WtMenuItem, New-WtMenuIcon, New-WtSubmenuItem, New-WtMenuCaption,
     Get-WtKeyModifiers, Register-WtTimeInput, Update-WtTimeInput, Register-WtFormSaveKeys, Set-WtInputFocus,
     Set-WtButtonMenuPlacement, Open-WtButtonMenu, Get-WtVisualChild,
-    Get-WtStyleDictionary, ConvertFrom-WtXaml, Get-WtNamedElements, Set-WtStyle, Set-WtResource,
+    Get-WtStyleDictionary, Add-WtViewStyles, ConvertFrom-WtXaml, Get-WtNamedElements, Set-WtStyle, Set-WtResource,
     New-WtText, New-WtIcon, New-WtStack, Add-WtChild, New-WtCard, New-WtCardHeader, New-WtButton, New-WtButtonContent, New-WtSegmented, New-WtSearchBox, New-WtTag, New-WtFilterChip,
     New-WtPageHeader, New-WtPage, New-WtEmptyState, Format-WtDate, Show-WtMessage, Confirm-WtYesNo, Show-WtError
 

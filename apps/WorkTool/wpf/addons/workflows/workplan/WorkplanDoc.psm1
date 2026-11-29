@@ -36,7 +36,6 @@ $script:doc = $null
 $script:firstRows = 8          # 첫 화면에 바로 그리는 단계 수. 나머지는 한가할 때 나눠 그린다
 $script:textInset = 2          # 글 상자(TextBox) 안 글자가 안쪽 여백에서 더 들어가는 폭(WPF 기본)
 $script:imePending = $null     # 조합 중에 온 키의 뒤처리 @{ Session; Kind }
-$script:menuGuard = $null      # 키보드로 연 메뉴 @{ Menu; At; Seen; Timer }
 $script:phases = @('사전', '작업', '사후')
 $script:kinds = @('정기', '긴급', '기타')
 $script:stepRef = [regex]::new('\{단계:([a-z0-9]{4,12})\}')
@@ -93,8 +92,6 @@ function Invoke-WtPlanOn([string]$Name, [object[]]$Arguments = @()) {
 function New-WtPlanDocument([hashtable]$On) {
     $root = [System.Windows.Controls.Grid]::new()
     $scroll = [System.Windows.Controls.ScrollViewer]::new()
-    # 스타일을 직접 건다. 탭을 떠나 화면에서 빠지면 창의 스타일이 풀리고, 그러면 틀이 새로 만들어져 보던 자리를 잃는다
-    $scroll.Style = (Get-WtStyleDictionary)[[System.Windows.Controls.ScrollViewer]]
     $scroll.Focusable = $false; $scroll.VerticalScrollBarVisibility = 'Auto'; $scroll.HorizontalScrollBarVisibility = 'Disabled'
     $paper = [System.Windows.Controls.Grid]::new(); Set-WtStyle $paper 'Plan.Paper'
     $flow = [System.Windows.Controls.StackPanel]::new(); Set-WtStyle $flow 'Plan.Flow'
@@ -142,7 +139,7 @@ function New-WtPlanDocument([hashtable]$On) {
             param($s, $e)
             $byMouse = $e.CursorLeft -ge 0
             $phase = Find-WtPlanPhase $e.OriginalSource
-            if ($phase -and $phase.ContextMenu) { Update-WtPlanPhaseMenu $phase; Protect-WtPlanMenu $phase.ContextMenu $byMouse; return }   # 그 단추의 메뉴가 열린다
+            if ($phase -and $phase.ContextMenu) { Update-WtPlanPhaseMenu $phase; return }   # 그 단추의 메뉴가 열린다
             Update-WtPlanMenu $s.ContextMenu $e.OriginalSource $byMouse
             if (-not $s.ContextMenu.Items.Count) { $e.Handled = $true; return }
             # 키보드로 열면 고른 칸 아래에 연다 (문서는 길어서 가운데가 화면 밖일 수 있다)
@@ -150,7 +147,6 @@ function New-WtPlanDocument([hashtable]$On) {
             if (-not $byMouse -and $e.OriginalSource -is [System.Windows.UIElement]) { try { $place = [System.Windows.Rect]::new($e.OriginalSource.TranslatePoint([System.Windows.Point]::new(0, 0), $s), $e.OriginalSource.RenderSize) } catch { } }
             [System.Windows.Controls.ContextMenuService]::SetPlacementRectangle($s, $place)
             if ($byMouse) { $s.ClearValue([System.Windows.Controls.ContextMenuService]::PlacementProperty) } else { [System.Windows.Controls.ContextMenuService]::SetPlacement($s, 'Bottom') }
-            Protect-WtPlanMenu $s.ContextMenu $byMouse
         })
     $root
 }
@@ -176,31 +172,6 @@ function New-WtPlanCell([string]$Key, $Spec, $Slot, [string]$StepId, [string]$La
     Set-WtPlanCellView $cell
     $cell
 }
-
-<#
-키보드로 연 메뉴를 지킨다: 멈춰 있는 마우스 밑에 메뉴가 뜨면 WPF가 그 줄을 먼저 골라, ↓ ↓ Enter가 엉뚱한 것(삭제)을 누른다.
-마우스가 실제로 움직일 때까지 메뉴가 마우스를 보지 않게 한다. 메뉴를 열기 직전에 부른다(마우스로 열면 그대로)
-#>
-function Protect-WtPlanMenu($Menu, [bool]$ByMouse) {
-    if ($script:menuGuard) { $script:menuGuard.Timer.Stop(); $script:menuGuard.Menu.IsHitTestVisible = $true; $script:menuGuard = $null }
-    if ($ByMouse) { return }
-    $Menu.IsHitTestVisible = $false
-    $timer = [System.Windows.Threading.DispatcherTimer]::new()
-    $timer.Interval = [TimeSpan]::FromMilliseconds(40)
-    $timer.Add_Tick({ Step-WtPlanMenuGuard })
-    $script:menuGuard = @{ Menu = $Menu; At = (Get-WtPlanPointer); Seen = $false; Timer = $timer }
-    $timer.Start()
-}
-function Get-WtPlanPointer { [System.Windows.Input.Mouse]::GetPosition($script:doc.Root) }
-function Step-WtPlanMenuGuard {
-    $guard = $script:menuGuard
-    if (-not $guard) { return }
-    if ($guard.Menu.IsOpen) { $guard.Seen = $true }
-    if ((Get-WtPlanPointer) -eq $guard.At -and ($guard.Menu.IsOpen -or -not $guard.Seen)) { return }
-    Protect-WtPlanMenu $guard.Menu $true
-}
-# 방금 쓴 것이 키보드인지 (단추를 Enter · Space로 눌러 연 메뉴)
-function Test-WtPlanByMouse { [System.Windows.Input.InputManager]::Current.MostRecentInputDevice -isnot [System.Windows.Input.KeyboardDevice] }
 
 function Test-WtPlanScrollBar($Element) {
     $node = $Element
@@ -1501,7 +1472,7 @@ function Add-WtPlanBoxMenu($Session) {
     $menu.Tag = $Session
     $Session.Menu = $menu
     $Session.Box.ContextMenu = $menu
-    $Session.Box.Add_ContextMenuOpening({ param($s, $e) Hide-WtPlanSuggest $s.Tag; Update-WtPlanBoxMenu $s.Tag; Protect-WtPlanMenu $s.ContextMenu ($e.CursorLeft -ge 0) })
+    $Session.Box.Add_ContextMenuOpening({ param($s, $e) Hide-WtPlanSuggest $s.Tag; Update-WtPlanBoxMenu $s.Tag })
     $menu.Add_Closed({ param($s, $e) if (-not $s.Tag.Closed) { [void]$s.Tag.Box.Focus() } })
 }
 function Initialize-WtPlanBoxMenu($Session) {
@@ -1615,7 +1586,6 @@ function Open-WtPlanPhaseMenu($Button) {
     $Button.ContextMenu.Tag = $Button
     $Button.ContextMenu.Add_Closed({ param($s, $e) if ([object]::ReferenceEquals($s.Tag.ContextMenu, $s)) { $s.Tag.ContextMenu = $null } })   # 남겨 두면 다음 우클릭이 옛 메뉴를 연다
     Update-WtPlanPhaseMenu $Button
-    Protect-WtPlanMenu $Button.ContextMenu (Test-WtPlanByMouse)
     Open-WtButtonMenu $Button
 }
 function Update-WtPlanPhaseMenu($Button) {
@@ -1811,4 +1781,4 @@ function Show-WtPlanStep([string]$Id, [switch]$NoFocus) {
 }
 
 Export-ModuleMember -Function New-WtPlanDocument, Set-WtPlanDocument, Set-WtPlanDocPlan, Update-WtPlanDocument, Set-WtPlanDocIssues, Open-WtPlanCell, Close-WtPlanCell,
-    Get-WtPlanDraft, Get-WtPlanOpenCell, Test-WtPlanDateOpen, Test-WtPlanDateTyping, Use-WtPlanDateBehind, Protect-WtPlanMenu, Test-WtPlanByMouse, Sync-WtPlanSession, Get-WtPlanValueKey, Get-WtPlanValueAt, Get-WtPlanChange, Test-WtPlanFocusLost, Get-WtPlanDocument, Get-WtPlanFieldLabel, Get-WtPlanIssueKey, Get-WtPlanIssueLine, Set-WtPlanLineCommand, Show-WtPlanCell, Show-WtPlanStep, Restore-WtPlanFocus, Complete-WtPlanBuild
+    Get-WtPlanDraft, Get-WtPlanOpenCell, Test-WtPlanDateOpen, Test-WtPlanDateTyping, Use-WtPlanDateBehind, Sync-WtPlanSession, Get-WtPlanValueKey, Get-WtPlanValueAt, Get-WtPlanChange, Test-WtPlanFocusLost, Get-WtPlanDocument, Get-WtPlanFieldLabel, Get-WtPlanIssueKey, Get-WtPlanIssueLine, Set-WtPlanLineCommand, Show-WtPlanCell, Show-WtPlanStep, Restore-WtPlanFocus, Complete-WtPlanBuild

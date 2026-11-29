@@ -1734,20 +1734,10 @@ try {
     $phases = (@((Get-WtTestPlan).steps | Select-Object -Skip 3 | ForEach-Object phase) | Select-Object -Unique) -join ','
     Assert-WtTest 'WPF 빠른 입력: 칸을 닫고 메뉴로 아래에 단계를 잇달아 넣으면 모두 들어가고 구간이 그대로다' ($quick -ceq '아래에 단계 추가' -and $phases -ceq '작업' -and @((Get-WtTestPlan).steps).Count -eq 16 -and -not (Get-WtTestMods).Count) "$quick / $phases / $(@((Get-WtTestPlan).steps).Count) / $((Get-WtTestMods) -join ';')"
 
-    # 키보드로 연 메뉴와 멈춰 있는 마우스
+    # 키보드로 연 문서 메뉴는 고른 칸 아래에 연다(멈춰 있는 마우스를 보지 않게 하는 것은 공통: core/Ui.psm1)
     Reset-WtTestRest; $doc = Get-WtTestDoc
-    & $docMod { $script:testPointer = [System.Windows.Point]::new(10, 10); function script:Get-WtPlanPointer { $script:testPointer } }
-    $guards = @(foreach ($case in @('문서', { $doc.Cells['b2c3/body'].Button }, { $doc.Paper.ContextMenu }), @('목록', { (& $mod { $script:listUi.List }).ItemContainerGenerator.ContainerFromItem((& $mod { $script:listUi.List.SelectedItem })) }, { & $mod { $script:listUi.List.ContextMenu } }), @('더 보기', { & $mod { $script:ui.More } }, { & $mod { $script:ui.More.ContextMenu } })) {
-            [void](Send-WtTestMenu (& $case[1])); $menu = & $case[2]
-            $one = "$($case[0])$([int]$menu.IsHitTestVisible)"
-            & $docMod { Step-WtPlanMenuGuard }; $one += [int]$menu.IsHitTestVisible
-            & $docMod { $script:testPointer = [System.Windows.Point]::new($script:testPointer.X + 5, 10); Step-WtPlanMenuGuard }; $one += [int]$menu.IsHitTestVisible
-            $one
-        }) -join ' '
-    $belowCell = [string][System.Windows.Controls.ContextMenuService]::GetPlacement($doc.Paper)
-    [void](Send-WtTestMenu $doc.Cells['b2c3/body'].Button); & $docMod { Protect-WtPlanMenu $script:doc.Paper.ContextMenu $true }   # 다음에 마우스로 열면 바로 누를 수 있다
-    $guards += " $([int]$doc.Paper.ContextMenu.IsHitTestVisible)$([int](& $docMod { $null -eq $script:menuGuard }))"
-    Assert-WtTest 'WPF 메뉴: 키보드로 열면 멈춰 있는 마우스가 줄을 고르지 못하고(마우스가 움직이면 풀림), 문서 메뉴는 고른 칸 아래에 연다' ($guards -ceq '문서001 목록001 더 보기001 11' -and $belowCell -ceq 'Bottom') "$guards / $belowCell"
+    [void](Send-WtTestMenu $doc.Cells['b2c3/body'].Button)
+    Assert-WtTest 'WPF 메뉴: 키보드로 연 문서 메뉴는 고른 칸 아래에 연다' ([string][System.Windows.Controls.ContextMenuService]::GetPlacement($doc.Paper) -ceq 'Bottom') ([System.Windows.Controls.ContextMenuService]::GetPlacement($doc.Paper))
     Assert-WtTest 'WPF 작업계획서: 쉬었다 닫기 · 합치기 · 메뉴를 돌리는 동안 뜻밖의 오류가 없었다' (-not (Get-WtTestMods).Count) ((Get-WtTestMods) -join '; ')
 } finally {
     foreach ($k in $hosts) { if ($k.Source) { $k.Source.RootVisual = $null; $k.Source.Dispose() } }

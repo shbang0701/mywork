@@ -23,6 +23,7 @@ function Get-WtFrameElements($Part) {
     foreach ($name in 'List', 'View') {
         $made[$name] = @(& $Part["New$name"] | Where-Object { $_ -is [System.Windows.UIElement] }) | Select-Object -Last 1
         if (-not $made[$name]) { throw "모듈 '$($Part.Id)'이(가) New$name에서 화면 요소를 돌려주지 않았습니다." }
+        Add-WtViewStyles $made[$name]   # 다른 모듈에 다녀와도 보던 스크롤 그대로
     }
     $script:built[$Part.Id] = $made
     $made

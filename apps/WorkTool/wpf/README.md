@@ -410,13 +410,14 @@ wpf/
 - **빼기**: 그 폴더를 지웁니다. 그 탭의 도움말 · 단축키 · 검사도 같이 빠지고, 다른 탭과 데이터는 그대로입니다. 잠깐 숨기기만 하려면 설정 → 탭에서 끕니다.
 - 기능 파일을 추가·수정·삭제한 뒤에는 앱을 다시 실행합니다. 실행 중인 모듈을 갈아 끼우는 핫리로드는 지원 범위가 아닙니다. 같은 프로세스에서 다시 시작해도 데이터 캐시는 새로 읽습니다.
 - `Get-WtAddon -Id <id>`도 꺼진 탭은 제외합니다. 설정·관리 용도로 꺼진 탭까지 찾을 때는 `Get-WtAddon -All -Id <id>`를 씁니다. 숨겼다가 다시 켠 화면은 재사용합니다.
+- 다른 탭에 다녀와도 목록 · 표 · 글 칸의 스크롤은 그대로입니다. 셸과 업무 틀이 만든 화면에 스타일 사전을 둡니다(`Add-WtViewStyles`). 창의 스타일만 쓰면 화면을 떼는 순간 스크롤 틀이 새로 만들어집니다. 탭 안에서 화면을 통째로 갈아 끼우면(`ContentControl.Content` 등) 만든 자리에서 한 번 부릅니다. `-Refresh`가 목록을 비웠다 다시 채우면 그 목록은 맨 위로 갑니다.
 - 코어 코드와 코어 검사에는 특정 탭의 이름 · 설명 · 단축키를 쓰지 않습니다. 탭이 필요한 코어 검사는 가짜 탭을 등록해서 합니다.
   - 예외 1: 모양(스타일)은 `core/Ui.psm1`에만 둡니다. 탭에 새 모양이 필요하면 그곳에 쓰임새 이름으로 더합니다.
   - 예외 2: 예전 WorkTool(WinForms) 데이터 폴더를 알아보는 CSV 이름(`memo.csv` 등)입니다. 이미 정해진 예전 형식이라서입니다.
 - 화면은 `core/Ui.psm1`의 `New-Wt*` 함수와 스타일 이름만 써서 만듭니다. 색 값이나 글꼴 이름을 직접 쓰지 않습니다.
   - 고친 내용을 버리게 되는 동작(폼을 두고 다른 항목 열기 등) 앞에서는 `Read-WtSaveChoice '한 문장'`으로 묻습니다. 「변경 내용을 저장할까요?」 [저장] [저장 안 함] [취소] 창이고 `save` · `discard` · `cancel`을 돌려줍니다. 이 창이 떠 있는 동안 또 부르면 겹쳐 띄우지 않고 `cancel`입니다. 고친 것이 없으면 부르지 않습니다. 고쳤는지는 폼을 열 때 `Get-WtFormState $칸들`을 남겨 두고 떠날 때 다시 불러 비교합니다(일정 · 근태 폼 참고).
   - 입력칸 오류는 칸 아래 문구와 함께 `Set-WtInputError $칸 '이유'`로 빨간 선 · 오류 아이콘 · 툴팁을 붙이고, 빈 글로 지웁니다. 창 오른쪽 끝 단추의 펼침 메뉴는 `Open-WtButtonMenu $단추 -Right`로 오른쪽에 맞춰 엽니다.
-  - 메뉴 항목은 `New-WtMenuItem '이름' { param($v) ... } $값 -Icon 0xE74D -Danger`(아이콘 · 위험 항목은 고를 때만), 하위 메뉴 머리는 `New-WtSubmenuItem '이름' -Icon 0xE8DE`로 만들고, 묶음 사이에 `[System.Windows.Controls.Separator]::new()`를 넣습니다. 아이콘 · 묶음 순서 규칙은 [디자인 3판](../design/README.md) 7절 「메뉴」입니다.
+  - 메뉴 항목은 `New-WtMenuItem '이름' { param($v) ... } $값 -Icon 0xE74D -Danger`(아이콘 · 위험 항목은 고를 때만), 하위 메뉴 머리는 `New-WtSubmenuItem '이름' -Icon 0xE8DE`로 만들고, 묶음 사이에 `[System.Windows.Controls.Separator]::new()`를 넣습니다. 키보드로 연 메뉴가 멈춰 있는 마우스를 보지 않게 하는 것은 공통이 모든 메뉴에 합니다(따로 할 일 없음). 아이콘 · 묶음 순서 규칙은 [디자인 3판](../design/README.md) 7절 「메뉴」입니다.
   - 편집 폼은 `Register-WtFormSaveKeys $폼 { 저장 }`으로 한 줄 칸 Enter · Ctrl+S 저장을 달고, 저장이 틀리면 `Set-WtInputFocus $칸`으로 첫 틀린 칸에 포커스를 줍니다(글 전체 선택). 시각 칸은 `Register-WtTimeInput $칸`(떠날 때 `0900` → `09:00`)을 달고, 저장 전에 `Update-WtTimeInput $칸`으로 같은 모양을 맞춘 뒤 `ConvertFrom-WtTimeText`로 검사합니다. 틀린 시각 문구는 `Get-WtTimeInputHint`입니다. `Input` 스타일 칸은 Tab으로 들어가면 글 전체가 골라집니다(따로 할 일 없음).
 - 저장은 `Get-WtStoreItems` · `Write-WtStore`만 씁니다. 형식을 바꿀 때는 `-Schema`를 올리고 `-Migrate`로 변환을 줍니다.
   - 항목을 고쳐 저장하는 새 코드(일정 · 근태 · 휴무일)는 저장소 핸들 `Open-WtStore` · `Save-WtStore`만 씁니다. 읽지 못한 파일(빈 파일 · 깨진 JSON · `items` 없음 · 더 새 `schema` 등)과, 핸들을 연 뒤 버전이 바뀐 파일(다시 읽음 · 같은 핸들로 누가 먼저 저장함)에는 쓰지 않고 예외를 올립니다(낙관적 잠금). 저장하면 새 핸들을 돌려줍니다. `null` · 깨진 항목도 같은 자리에 그대로 씁니다. 고칠 항목은 `Copy-WtItem`으로 복사해서 고칩니다. `Write-WtStore`도 읽기를 거부한 파일과 더 높은 `schema` 파일에는 쓰지 않습니다. 계약은 [일정 · 근태 데이터 설계](../../../docs/plans/schedule-attendance-design.md) 1.9.

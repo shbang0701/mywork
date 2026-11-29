@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    공통 화면 부품을 숨김 호스트로 검사한다: 체크 줄 콜백·좌표 경로 · 표 낱말 폭·실제 경계·좁은 칸 가로 스크롤(좌표 경로 · 휠 · 복사 글) · 이름 묻는 창 · 저장 묻는 창(겹쳐 묻지 않음) · 폼 칸 값 · 입력칸 오류 · 단추 메뉴 자리 · 메뉴 항목(아이콘 자리 · 위험 항목) · 빈 화면 안내 · 설정 · 도움말 하위 탭의 첫 포커스.
+    공통 화면 부품을 숨김 호스트로 검사한다: 체크 줄 콜백·좌표 경로 · 표 낱말 폭·실제 경계·좁은 칸 가로 스크롤(좌표 경로 · 휠 · 복사 글) · 이름 묻는 창 · 저장 묻는 창(겹쳐 묻지 않음) · 폼 칸 값 · 입력칸 오류 · 단추 메뉴 자리 · 메뉴 항목(아이콘 자리 · 위험 항목) · 빈 화면 안내 · 설정 · 도움말 하위 탭의 첫 포커스 · 화면을 떼었다 붙였을 때의 스크롤 · 키보드로 연 메뉴와 멈춰 있는 마우스.
 .EXAMPLE
     pwsh -NoProfile -STA -File apps/WorkTool/wpf/tests/Test-Ui.ps1
 #>
@@ -613,6 +613,142 @@ try {
     } finally {
         $root.Child = $null
         & (Get-Module Addons) { param($items) $script:addons.Clear(); foreach ($item in $items) { $script:addons.Add($item) } } $savedAddons
+    }
+    # 화면 전환(Shell 가짜 탭): 떼었다 붙인 화면은 보던 스크롤 그대로다. 창의 스타일이 풀려 스크롤 틀이 새로 만들어지면 맨 위로 간다.
+    # 창은 띄우지 않고, 창의 틀(shellXaml)을 숨김 호스트로 옮겨 실제 전환 함수(Select-WtPage)로 옮긴다
+    $shellModule = Get-Module Shell
+    $savedAddons = & (Get-Module Addons) { , $script:addons.ToArray() }
+    $savedShell = & $shellModule { @{ Window = $script:window; Ui = $script:ui; Current = $script:current; Views = $script:views; Buttons = $script:navButtons } }
+    $findScrolls = {
+        param($Node)
+        if ($Node -is [Windows.Controls.ScrollViewer] -and $Node.ScrollableHeight -gt 0) { $Node }
+        for ($i = 0; $i -lt [Windows.Media.VisualTreeHelper]::GetChildrenCount($Node); $i++) { & $findScrolls ([Windows.Media.VisualTreeHelper]::GetChild($Node, $i)) }
+    }
+    try {
+        & (Get-Module Addons) { $script:addons.Clear() }
+        $global:uiScroll = @{ Made = 0; Rows = @(1..200 | ForEach-Object { "줄 $_" }); List = $null }
+        Register-WtAddon -Id 'ui-scroll' -Title '긴 화면' -Order 10 -Refresh { param($view) if ($global:uiScroll.Refill) { $global:uiScroll.List.ItemsSource = $global:uiScroll.Refill; $global:uiScroll.Refill = $null } } -NewView {
+            $global:uiScroll.Made++
+            $cells = [Windows.Controls.Primitives.UniformGrid]::new(); $cells.Columns = 3
+            $list = [Windows.Controls.ListBox]::new(); $list.ItemsSource = $global:uiScroll.Rows; $global:uiScroll.List = $list
+            $named = [Windows.Controls.ListBox]::new(); Set-WtStyle $named 'Plan.Outline'; $named.ItemsSource = $global:uiScroll.Rows
+            $tree = [Windows.Controls.TreeView]::new(); foreach ($n in 1..200) { [void]$tree.Items.Add("가지 $n") }
+            $stack = New-WtStack; foreach ($n in 1..200) { [void]$stack.Children.Add((New-WtText "글 $n")) }
+            $scroll = [Windows.Controls.ScrollViewer]::new(); $scroll.VerticalScrollBarVisibility = 'Auto'; $scroll.Content = $stack
+            $box = [Windows.Controls.TextBox]::new(); Set-WtStyle $box 'Input'; $box.AcceptsReturn = $true; $box.VerticalScrollBarVisibility = 'Auto'; $box.Text = 1..200 -join "`r`n"
+            $grid = New-WtTaskGrid; $grid.Columns.Add(([Windows.Controls.DataGridTextColumn]@{ Header = '이름'; Binding = [Windows.Data.Binding]::new('Name') })); $grid.ItemsSource = @(1..200 | ForEach-Object { [pscustomobject]@{ Name = "행 $_" } })
+            foreach ($x in $list, $named, $tree, $scroll, $box, $grid) { [void]$cells.Children.Add($x) }
+            $cells
+        }
+        Register-WtAddon -Id 'ui-other' -Title '다른 화면' -Order 20 -NewView { New-WtText '다른 화면' }
+        & $shellModule {
+            $script:window = ConvertFrom-WtXaml $script:shellXaml
+            $script:window.Resources.MergedDictionaries.Add((New-WtThemeDictionary)); $script:window.Resources.MergedDictionaries.Add((Get-WtStyleDictionary))
+            $script:ui = Get-WtNamedElements $script:window $script:shellXaml
+            $script:current = $null; $script:views = @{}; $script:navButtons = @{}
+        }
+        $frame = & $shellModule { $x = $script:window.Content; $script:window.Content = $null; $x }
+        $pageHost = & $shellModule { $script:ui.PageHost }
+        $root.Child = $frame; Set-UiLayout 944 640
+        Select-WtPage 'ui-scroll'; Set-UiLayout 944 640
+        $scrolls = @(& $findScrolls $pageHost)
+        foreach ($s in $scrolls) { $s.ScrollToVerticalOffset(20) }
+        Set-UiLayout 944 640
+        $before = @($scrolls | ForEach-Object { $_.VerticalOffset }) -join ','
+        Select-WtPage 'ui-other'; Set-UiLayout 944 640
+        Select-WtPage 'ui-scroll'; Set-UiLayout 944 640
+        $after = @($scrolls | ForEach-Object { $_.VerticalOffset }) -join ','
+        Assert-WtTest '화면 전환: 다른 탭에 다녀와도 목록 · 이름 있는 스타일의 목록 · 트리 · 스크롤 칸 · 글 칸 · 표가 보던 자리 그대로' (
+            $scrolls.Count -eq 6 -and $global:uiScroll.Made -eq 1 -and $after -ceq $before -and @($scrolls | Where-Object { $_.VerticalOffset -le 0 }).Count -eq 0) "$($scrolls.Count)개 · 전 $before · 뒤 $after"
+        # 다녀오는 사이 목록을 다시 채웠으면 옛 자리를 되살리지 않는다(다시 채운 목록이 정하는 자리). 새로 만든 화면은 맨 위다
+        $listScroll = Get-WtVisualChild $global:uiScroll.List ([Windows.Controls.ScrollViewer])
+        $listScroll.ScrollToVerticalOffset(100); Set-UiLayout 944 640
+        Select-WtPage 'ui-other'; Set-UiLayout 944 640
+        $global:uiScroll.Refill = @('한 줄', '두 줄'); Select-WtPage 'ui-scroll'; Set-UiLayout 944 640
+        $refilled = "$($listScroll.VerticalOffset)/$($listScroll.ScrollableHeight)"
+        $global:uiScroll.List.ItemsSource = $global:uiScroll.Rows; Set-UiLayout 944 640
+        $again = $listScroll.VerticalOffset
+        $listScroll.ScrollToVerticalOffset(100); Set-UiLayout 944 640
+        & $shellModule { $script:views = @{}; $script:current = $null }
+        Select-WtPage 'ui-scroll'; Set-UiLayout 944 640
+        $fresh = @(& $findScrolls $pageHost | ForEach-Object { $_.VerticalOffset }) -join ','
+        Assert-WtTest '화면 전환: 다녀오는 사이 목록을 다시 채웠거나 화면을 새로 만들었으면 옛 자리를 되살리지 않는다' ($refilled -ceq '0/0' -and $again -eq 0 -and $global:uiScroll.Made -eq 2 -and $fresh -ceq '0,0,0,0,0,0') "$refilled / $again / $fresh"
+        # 설정 · 도움말은 닫으면 창에서 떼고, 다시 열면 같은 화면을 새 창에 붙인다
+        Register-WtAddon -Id 'ui-help-long' -Title '긴 설명' -Order 30 -NewView { } -Help @(1..60 | ForEach-Object { "가짜 설명 줄 $_" })
+        $helpView = (& $shellModule { Get-WtPageView '_help' }).View
+        $pageHost.Content = $helpView; Set-UiLayout 944 400
+        $helpView.Tag.Tabs.SelectedIndex = 1; Set-UiLayout 944 400
+        $helpScroll = @(& $findScrolls $helpView)[0]; $helpScroll.ScrollToVerticalOffset(120); Set-UiLayout 944 400
+        $pageHost.Content = $null; Set-UiLayout 944 400
+        $pageHost.Content = (& $shellModule { Get-WtPageView '_help' }).View; Set-UiLayout 944 400
+        Assert-WtTest '화면 전환: 설정 · 도움말 화면도 닫았다 다시 열면 고른 하위 탭과 보던 자리 그대로' ($helpView.Tag.Tabs.SelectedIndex -eq 1 -and $helpScroll.VerticalOffset -eq 120 -and $helpScroll.IsVisible -eq $helpView.IsVisible) "$($helpScroll.VerticalOffset)"
+        $pageHost.Content = $null
+    } finally {
+        $root.Child = $null; $global:uiScroll = $null
+        & (Get-Module Addons) { param($items) $script:addons.Clear(); foreach ($item in $items) { $script:addons.Add($item) } } $savedAddons
+        & $shellModule { param($s) $script:window = $s.Window; $script:ui = $s.Ui; $script:current = $s.Current; $script:views = $s.Views; $script:navButtons = $s.Buttons } $savedShell
+    }
+
+    # 키보드로 연 메뉴와 멈춰 있는 마우스. 팝업은 띄우지 않고, 열렸을 때 WPF가 올리는 이벤트(Opened · SubmenuOpened · Closed)와 마지막 입력 장치를 흉내 낸다
+    $inputDevice = [Windows.Input.InputManager].GetProperty('MostRecentInputDevice')
+    $setDevice = { param($Device) [void]$inputDevice.GetSetMethod($true).Invoke([Windows.Input.InputManager]::Current, @($Device)) }
+    $keyboard = [Windows.Input.Keyboard]::PrimaryDevice; $mouse = [Windows.Input.Mouse]::PrimaryDevice
+    $openMenu = { param($Menu) $Menu.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.ContextMenu]::OpenedEvent, $Menu)) }
+    $closeMenu = { param($Menu) $Menu.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.ContextMenu]::ClosedEvent, $Menu)) }
+    $openSub = { param($Item) $Item.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.MenuItem]::SubmenuOpenedEvent, $Item)) }
+    $pressMenu = { param($Menu) $press = [Windows.Input.MouseButtonEventArgs]::new($mouse, 0, [Windows.Input.MouseButton]::Left); $press.RoutedEvent = [Windows.UIElement]::PreviewMouseDownEvent; $Menu.RaiseEvent($press); $press.Handled }
+    $realPointer = & $uiModule { ${function:Get-WtPointerPosition} }; $realOver = & $uiModule { ${function:Test-WtPointerOver} }
+    $realDevice = [Windows.Input.InputManager]::Current.MostRecentInputDevice
+    try {
+        & $uiModule { $script:testPointer = [Drawing.Point]::new(10, 10); function script:Get-WtPointerPosition { $script:testPointer }; $script:testOver = $false; function script:Test-WtPointerOver($Element) { $script:testOver } }
+        $movePointer = { & $uiModule { $script:testPointer = [Drawing.Point]::new($script:testPointer.X + 5, 10); Step-WtMenuGuard } }
+        $still = { & $uiModule { Step-WtMenuGuard } }
+        # 공통 메뉴 둘 · 입력 칸의 기본 메뉴처럼 앱이 만들지 않은 메뉴
+        $kinds = [ordered]@{ 공통 = (New-WtContextMenu); 홈 = (New-WtHomePinContextMenu); 기본 = [Windows.Controls.ContextMenu]::new() }
+        $seen = @(foreach ($name in $kinds.Keys) {
+                $menu = $kinds[$name]
+                & $setDevice $keyboard; & $openMenu $menu; $one = "$name$([int]$menu.IsHitTestVisible)"
+                & $still; $one += [int]$menu.IsHitTestVisible
+                & $movePointer; $one += [int]$menu.IsHitTestVisible
+                & $setDevice $mouse; & $openMenu $menu; "$one$([int]$menu.IsHitTestVisible)"
+            }) -join ' '
+        Assert-WtTest '메뉴: 키보드로 열면 마우스가 실제로 움직일 때까지 멈춰 있는 마우스를 보지 않고, 마우스로 열면 바로 누를 수 있다' ($seen -ceq '공통0011 홈0011 기본0011') $seen
+        # 키보드로 열고 닫은 뒤 마우스로 열기(움직이지 않고 우클릭만) · 열린 채 다른 메뉴를 마우스로 열기
+        & $setDevice $keyboard; & $openMenu $kinds.공통; & $closeMenu $kinds.공통; $closed = [int]$kinds.공통.IsHitTestVisible
+        & $setDevice $keyboard; & $openMenu $kinds.공통; & $setDevice $mouse; & $openMenu $kinds.홈
+        $switched = "$([int]$kinds.공통.IsHitTestVisible)$([int]$kinds.홈.IsHitTestVisible)$([int](& $uiModule { $null -eq $script:menuGuard }))"
+        # 움직이지 않고 누르기: 메뉴 위면 그 누름으로 풀고(닫히지 않게 처리됨) 떼는 것으로 항목이 눌린다. 메뉴 밖이면 그대로 두어 닫힌다
+        & $setDevice $keyboard; & $openMenu $kinds.공통; & $uiModule { $script:testOver = $true }
+        $pressOver = "$(& $pressMenu $kinds.공통)|$([int]$kinds.공통.IsHitTestVisible)"
+        & $setDevice $keyboard; & $openMenu $kinds.공통; & $uiModule { $script:testOver = $false }
+        $pressOut = "$(& $pressMenu $kinds.공통)|$([int]$kinds.공통.IsHitTestVisible)"
+        & $setDevice $mouse; & $openMenu $kinds.공통; & $uiModule { $script:testOver = $true }
+        $pressMouse = "$(& $pressMenu $kinds.공통)"
+        Assert-WtTest '메뉴: 닫히거나 다른 메뉴를 마우스로 열면 풀리고, 움직이지 않고 눌러도 먹는다. 마우스로 연 메뉴의 누름은 건드리지 않는다' (
+            $closed -eq 1 -and $switched -ceq '111' -and $pressOver -ceq 'True|1' -and $pressOut -ceq 'False|1' -and $pressMouse -ceq 'False') "$closed / $switched / $pressOver / $pressOut / $pressMouse"
+        # 하위 메뉴: 펼침은 다른 창이라 따로 막는다. 마우스로 연 하위 메뉴 · 마우스를 움직인 뒤는 그대로
+        $subMenu = New-WtHomePinContextMenu
+        $subMenu.Resources.MergedDictionaries.Add((New-WtThemeDictionary)); $subMenu.Resources.MergedDictionaries.Add((Get-WtStyleDictionary))
+        $head = New-WtSubmenuItem '폴더로 옮기기'; [void]$head.Items.Add((New-WtMenuItem '안' { })); $deep = New-WtSubmenuItem '더'; [void]$deep.Items.Add((New-WtMenuItem '깊이' { })); [void]$head.Items.Add($deep)
+        [void]$subMenu.Items.Add($head)
+        $subParameters = [Windows.Interop.HwndSourceParameters]::new('UI submenu test'); $subParameters.WindowStyle = 0; $subParameters.Width = 300; $subParameters.Height = 300
+        $subSource = [Windows.Interop.HwndSource]::new($subParameters)
+        try {
+            $subSource.RootVisual = $subMenu; [void]$subMenu.ApplyTemplate(); $subMenu.Measure([Windows.Size]::new(300, 300)); $subMenu.Arrange([Windows.Rect]::new(0, 0, 300, 300)); $subMenu.UpdateLayout()
+            $deep.Style = $subMenu.FindResource('Home.PinSubmenuItem'); [void]$deep.ApplyTemplate()
+            $parts = @($head, $deep | ForEach-Object { $_.Template.FindName('PART_Popup', $_).Child })
+            $show = { "$([int]$subMenu.IsHitTestVisible)$(@($parts | ForEach-Object { [int]$_.IsHitTestVisible }) -join '')" }
+            & $setDevice $keyboard; & $openMenu $subMenu; & $openSub $head; & $openSub $deep; $subKey = & $show
+            & $movePointer; $subKey += ' ' + (& $show)
+            & $setDevice $keyboard; & $openSub $head; $subKey += ' ' + (& $show)   # 움직인 뒤 다시 → 로 펼치면 그 펼침만
+            & $closeMenu $subMenu; $subKey += ' ' + (& $show)
+            & $setDevice $mouse; & $openMenu $subMenu; & $openSub $head; $subMouse = & $show
+        } finally { $subSource.Dispose() }
+        Assert-WtTest '하위 메뉴: 키보드로 펼치면 마우스가 움직일 때까지 그 펼침도 마우스를 보지 않고, 마우스로 펼치면 그대로' ($subKey -ceq '000 111 101 111' -and $subMouse -ceq '111') "$subKey / $subMouse"
+        Assert-WtTest '메뉴: 켜 둔 지킴이가 남지 않는다' (& $uiModule { $null -eq $script:menuGuard })
+    } finally {
+        & $uiModule { param($p, $o) if ($script:menuGuard) { Stop-WtMenuGuard }; Set-Item function:script:Get-WtPointerPosition $p; Set-Item function:script:Test-WtPointerOver $o } $realPointer $realOver
+        & $setDevice $realDevice
     }
     Write-Host '공통 화면 검사 PASS · FAIL 0'
 } finally {

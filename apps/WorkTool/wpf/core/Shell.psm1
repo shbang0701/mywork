@@ -75,6 +75,7 @@ function Get-WtPageView([string]$Id) {
             (Get-WtDataRoot), $settings, $registrations, (Find-WtLegacyFolder), (Get-WtLastImport))
         if (-not $script:views.ContainsKey($Id) -or $script:views[$Id].Key -cne $key) {
             $view = if ($Id -eq '_settings') { New-WtSettingsPage } else { New-WtHelpPage }
+            Add-WtViewStyles $view   # 떼었다 붙여도 보던 스크롤 그대로
             $script:views[$Id] = @{ View = $view; Addon = $null; Key = $key }
         }
         return $script:views[$Id]
@@ -85,6 +86,7 @@ function Get-WtPageView([string]$Id) {
     if (-not $script:views.ContainsKey($Id)) {
         $view = Get-WtElements (& $a.NewView) | Select-Object -Last 1
         if (-not $view) { throw "애드온 '$Id'가 화면을 돌려주지 않았습니다." }
+        Add-WtViewStyles $view
         $script:views[$Id] = @{ View = $view; Addon = $a }
     }
     $script:views[$Id]
