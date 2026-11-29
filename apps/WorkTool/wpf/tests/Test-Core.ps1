@@ -919,7 +919,8 @@ if (`$Mode -eq 'own') { Exit-WtOwnProcess -ScriptPath `$PSCommandPath -ExitCode 
     Register-WtPart -Parent 'test-none' -Id 'lost' -Title '탭 없음' -NewList { } -NewView { }
     Assert-Wt '모듈 등록: Order 순서로, 없는 탭의 모듈은 어디에도 보이지 않는다' (
         (@(Get-WtPart -Parent 'test-parts').Id -join ',') -ceq 'early,late' -and @(Get-WtPart -Parent 'test-none').Count -eq 0 -and 'lost' -notin @(Get-WtPart).Id -and 'lost' -in @(Get-WtPart -All).Id -and
-        (Get-WtPart -Parent 'test-parts' -Id 'late').Icon -eq 0xE8A5 -and $null -eq (Get-WtPart -Parent 'test-parts' -Id 'lost'))
+        (Get-WtPart -Parent 'test-parts' -Id 'late').Icon -eq 0xE8A5 -and $null -eq (Get-WtPart -Parent 'test-parts' -Id 'lost') -and
+        @(Get-WtPart -Parent 'test-parts' -Id '').Count -eq 0 -and @(Get-WtPart -Parent '' -All).Count -eq 0)
     Register-WtPart -Parent 'test-parts' -Id 'late' -Title '뒤2' -Order 20 -NewList { } -NewView { } -KeyPrefix 'late:' -Help '뒤 모듈 설명' -Shortcuts @('F6', '뒤 모듈 일')
     Register-WtPart -Parent 'test-none' -Id 'late' -Title '다른 탭의 같은 Id' -NewList { } -NewView { } -KeyPrefix 'late:'
     Assert-Wt '모듈 등록: 같은 탭의 같은 Id는 바꾸고, 다른 탭의 같은 Id · 키 앞 글은 따로다' (
@@ -2395,11 +2396,28 @@ pie
     $addonDirs = @($addonFiles | ForEach-Object { [System.IO.Path]::GetRelativePath($addonsRoot, $_.DirectoryName) } | Sort-Object -Unique)
     $tabDirs = @($addonDirs | ForEach-Object { @($_ -split '[\\/]')[0] } | Sort-Object -Unique)
     Assert-Wt '탭 모아 보기: 탭 폴더마다 ID 하나씩 등록한다 (겹치는 ID 없음)' ($ids.Count -eq $tabDirs.Count) "(탭 폴더 $($tabDirs.Count)개 · 등록 $($ids -join ', '))"
-    # 탭 안 모듈(탭 폴더의 하위 폴더): 붙을 탭이 있고, 하위 폴더 하나에 많아야 하나다(자료만 있는 폴더는 등록하지 않아도 된다)
+    # 탭 안 모듈(탭 폴더의 하위 폴더): 폴더 이름과 같은 화면 파일(<폴더>\<폴더>.psm1)이 있으면 그 폴더에서 정확히 하나, 자료만 있는 폴더는 0개를 등록한다.
+    # 폴더마다 등록하는 글을 구문으로 세고, 실제로 등록된 수 · 붙은 탭과도 맞춰 본다
     $partList = @(Get-WtPart -All)
     $partDirs = @($addonDirs | Where-Object { $_ -match '[\\/]' })
-    $lostParts = @($partList | Where-Object { $_.Parent -notin $ids } | ForEach-Object { "$($_.Parent)/$($_.Id)" })
-    Assert-Wt '탭 모아 보기: 모듈은 있는 탭에 붙고, 하위 폴더 하나에 많아야 하나다' (-not $lostParts.Count -and $partList.Count -le $partDirs.Count) "(붙을 탭 없음 $($lostParts -join ', ') · 모듈 $($partList.Count)개 · 하위 폴더 $($partDirs -join ', '))"
+    $partCount = 0
+    $partProblems = @(foreach ($dir in $partDirs) {
+            $files = @($addonFiles | Where-Object { [System.IO.Path]::GetRelativePath($addonsRoot, $_.DirectoryName) -ceq $dir })
+            $calls = 0
+            foreach ($f in $files) {
+                $ast = [System.Management.Automation.Language.Parser]::ParseFile($f.FullName, [ref]$null, [ref]$null)
+                $calls += @($ast.FindAll({ $args[0] -is [System.Management.Automation.Language.CommandAst] -and $args[0].GetCommandName() -eq 'Register-WtPart' }, $true)).Count
+            }
+            $partCount += $calls
+            $want = if (@($files | Where-Object { $_.BaseName -eq (Split-Path $dir -Leaf) }).Count) { 1 } else { 0 }
+            if ($calls -ne $want) { "$dir 등록 $calls (맞는 수 $want)" }
+        })
+    if ($partList.Count -ne $partCount) { $partProblems += "등록하는 글 $partCount · 실제 등록 $($partList.Count) ($(@($partList | ForEach-Object { "$($_.Parent)/$($_.Id)" }) -join ', '))" }
+    $partProblems += @($partList | Where-Object { $_.Parent -notin $ids } | ForEach-Object { "$($_.Parent)/$($_.Id) 붙을 탭 없음" })
+    Assert-Wt '탭 모아 보기: 화면이 있는 모듈 폴더는 하나씩, 자료만 있는 폴더는 0개를 있는 탭에 등록한다' (-not $partProblems.Count) ($partProblems -join ' · ')
+    # 원본으로 띄우면 모듈 이름이 파일 이름이라, 다른 폴더라도 파일 이름이 같으면 뒤에 부른 것이 앞 것을 밀어낸다
+    $sameNames = @(@(Get-ChildItem (Join-Path $root 'core') -Filter '*.psm1') + $addonFiles | Group-Object BaseName | Where-Object Count -gt 1 | ForEach-Object { "$($_.Name): $(@($_.Group | ForEach-Object { [System.IO.Path]::GetRelativePath($root, $_.FullName) }) -join ', ')" })
+    Assert-Wt '탭 모아 보기: 모듈 파일(.psm1) 이름이 겹치지 않는다' (-not $sameNames.Count) ($sameNames -join ' · ')
     $owners = @{}
     $dupes = foreach ($m in @(Get-Module | Where-Object { $_.Path -and $_.Path.StartsWith($root, [StringComparison]::OrdinalIgnoreCase) })) {
         foreach ($fn in $m.ExportedFunctions.Keys) {

@@ -522,10 +522,10 @@ try {
     $listLook = & (Get-Module Workflows) { @{ Rows = "$($script:ui.RowBox.Visibility)/$($script:ui.Divider.Visibility)"; List = $script:ui.ListHost.Content; View = $script:ui.ViewHost.Content; Left = $script:ui.Left.FindName('Title').Text } }
     $head = $listLook.List.Children[0]
     Assert-WtTest 'WPF 업무: 왼쪽 카드는 「업무」 · 목록 머리 「스크립트」 + [폴더 추가] · 트리 · [목록에서 빼기], 모듈이 하나면 모듈 줄 · 구분선은 없다' (
-        $listLook.Rows -ceq 'Collapsed/Collapsed' -and $listLook.Left -ceq '업무' -and $head.Children[1].Text -ceq '스크립트' -and $head.Children[0].ToolTip -ceq '폴더 추가' -and
-        [Windows.Automation.AutomationProperties]::GetName($head.Children[0]) -ceq '폴더 추가' -and [object]::ReferenceEquals($listLook.List.Children[1], (& $mod { $script:ui.RemoveRoot })) -and
+        $listLook.Rows -ceq 'Collapsed/Collapsed' -and $listLook.Left -ceq '업무' -and $head.Children[1].Text -ceq '스크립트' -and $head.Children[0].Children.Count -eq 1 -and $head.Children[0].Children[0].ToolTip -ceq '폴더 추가' -and
+        [Windows.Automation.AutomationProperties]::GetName($head.Children[0].Children[0]) -ceq '폴더 추가' -and [object]::ReferenceEquals($listLook.List.Children[1], (& $mod { $script:ui.RemoveRoot })) -and
         [object]::ReferenceEquals($listLook.List.Children[2], (& $mod { $script:ui.Tree })) -and [object]::ReferenceEquals($listLook.View, (& $mod { $script:ui.PageGrid }))) $listLook.Rows
-    # F5: 화면 맨 위 요소의 키 처리(포커스가 왼쪽 메뉴에 있으면 셸이 여기에 다시 올린다) → 틀 → 이 모듈
+    # F5: 틀의 키 나누기 → 이 모듈 (실제 키 길은 아래 「셸 · 틀 · 이 모듈」에서 본다)
     $f5 = & (Get-Module Workflows) { @{ F5 = (Invoke-WtFrameKey ([System.Windows.Input.Key]::F5) ([System.Windows.Input.ModifierKeys]::None)); F6 = (Invoke-WtFrameKey ([System.Windows.Input.Key]::F6) ([System.Windows.Input.ModifierKeys]::None)) } }
     Assert-WtTest 'WPF 업무: F5는 스크립트 목록을 새로 읽고 알리며, 다른 키는 처리하지 않는다' ($f5.F5 -eq $true -and $f5.F6 -eq $false -and (& $mod { $script:ui.Note.Text }) -ceq '스크립트 목록을 새로 읽었습니다.')
     & $mod { Set-WtFlowNote '' }
@@ -788,6 +788,76 @@ param(
     $moved = @{ Collapsed = [bool](Get-WtSetting 'workflows.sidebar.collapsed'); Old = [bool](Get-WtSetting 'workflows.help'); Rail = "$((& $mod { $script:ui.HelpSide }).FindName('Rail').Visibility)" }
     Set-WtSetting 'workflows.sidebar.collapsed' $false
     Assert-WtTest 'WPF 업무: 예전에 설명을 접어 둔 설정은 공용 보조 칸의 접힘(레일)으로 한 번만 옮긴다' ($moved.Collapsed -and $moved.Old -and $moved.Rail -eq 'Visible') ($moved | ConvertTo-Json -Compress)
+    [void](& $addon.Refresh $view)
+
+    # ---- 셸 · 틀 · 이 모듈을 함께 꽂아 한 번: 바로 가기 열기(만들기 · 갱신 포함) · F5 · 끝내기 ----
+    # 창 없는 숨김 호스트에 셸의 창 키 처리를 붙이고, 키는 입력 통로(InputManager)로 흘린다 (PreviewKeyDown → 처리 안 하면 KeyDown)
+    $shellMod = Get-Module Shell
+    $savedPage = & $shellMod { @{ Ui = $script:ui; Current = $script:current; Views = $script:views; Buttons = $script:navButtons } }
+    $liveSource = $null
+    try {
+        Set-WtSetting 'workflows.roots' @($scriptsRoot)
+        $live = [pscustomobject](New-WtFlow '함께 꽂은 업무' $sample @{ Target = 'SRV-09' } 'app')
+        Save-WtFlows @($live)
+        $liveNav = [Windows.Controls.RadioButton]::new(); $liveNav.Content = '가짜 메뉴'
+        $livePage = [Windows.Controls.ContentControl]::new(); $livePage.Focusable = $false
+        $liveHost = [Windows.Controls.DockPanel]::new()
+        $liveHost.Resources.MergedDictionaries.Add((New-WtThemeDictionary)); $liveHost.Resources.MergedDictionaries.Add((Get-WtStyleDictionary))
+        [Windows.Controls.DockPanel]::SetDock($liveNav, 'Left')
+        foreach ($x in $liveNav, $livePage) { [void]$liveHost.Children.Add($x) }
+        $liveParams = [Windows.Interop.HwndSourceParameters]::new('Workflows live test')
+        $liveParams.WindowStyle = 0; $liveParams.Width = 1280; $liveParams.Height = 640
+        $liveSource = [Windows.Interop.HwndSource]::new($liveParams); $liveSource.RootVisual = $liveHost
+        & $shellMod {
+            param($HostElement, $Page)
+            $HostElement.Add_PreviewKeyDown({ param($s, $e) Invoke-WtShellKey $e })
+            $script:ui = @{ PageHost = $Page }; $script:navButtons = @{}; $script:views = @{}; $script:current = $null
+        } $liveHost $livePage
+        Open-WtPage -Id 'workflows' -Args @{ Key = "flow:$($live.id)" }
+        $liveHost.Measure([Windows.Size]::new(1280, 640)); $liveHost.Arrange([Windows.Rect]::new(0, 0, 1280, 640)); $liveHost.UpdateLayout()
+        $opened = & $mod { @{ Flow = [string]$script:flow.id; Title = $script:ui.Title.Text; Target = ($script:fields | Where-Object { $_.Field.Name -eq 'Target' }).Input.Text; Tree = @($script:ui.Tree.Items).Count; Busy = (Test-WtFlowBusy) } }
+        Assert-WtTest '업무 함께 꽂기: 셸로 홈 바로 가기를 열면 틀이 이 모듈을 만들고 갱신한 뒤 그 업무를 고른다 (실행하지 않음)' (
+            (& $shellMod { $script:current }) -ceq 'workflows' -and $opened.Flow -ceq $live.id -and $opened.Title -ceq '함께 꽂은 업무' -and $opened.Target -ceq 'SRV-09' -and $opened.Tree -ge 2 -and -not $opened.Busy) ($opened | ConvertTo-Json -Compress)
+        # 이 모듈의 F5 처리가 몇 번 불리는지 센다
+        & $mod { $script:testF5 = 0; $script:testFlowKey = ${function:Invoke-WtFlowKey}; function script:Invoke-WtFlowKey { param($Key, $Modifiers) if ($Key -eq 'F5') { $script:testF5++ }; & $script:testFlowKey $Key $Modifiers } }
+        $pressF5 = {
+            param($Target)
+            & $mod { $script:testF5 = 0; Set-WtFlowNote '' }
+            $focused = $Target.Focus()
+            $e = [Windows.Input.KeyEventArgs]::new([Windows.Input.Keyboard]::PrimaryDevice, $liveSource, 0, [Windows.Input.Key]::F5)
+            $e.RoutedEvent = [Windows.Input.Keyboard]::PreviewKeyDownEvent
+            [void][Windows.Input.InputManager]::Current.ProcessInput($e)
+            & $mod { param($f) "$f/$($script:testF5)/$($script:ui.Note.Text)" } $focused
+        }
+        $want = 'True/1/스크립트 목록을 새로 읽었습니다.'
+        $targetBox = & $mod { ($script:fields | Where-Object { $_.Field.Name -eq 'Target' }).Input }
+        $targetBox.Text = 'SRV-10'
+        $treeRow = & $mod { $script:ui.Tree.Items[0].Items[0] }
+        $results = [ordered]@{ 메뉴 = (& $pressF5 $liveNav); 트리 = (& $pressF5 $treeRow) }
+        $results['글 칸'] = & $pressF5 (& $mod { ($script:fields | Where-Object { $_.Field.Name -eq 'Target' }).Input })
+        $results['단추'] = & $pressF5 (& $mod { $script:ui.RunButton })
+        $results['출력'] = & $pressF5 (& $mod { $script:ui.Output })
+        $bad = @($results.Keys | Where-Object { $results[$_] -cne $want })
+        Assert-WtTest '업무 함께 꽂기: F5는 포커스가 왼쪽 메뉴 · 트리 · 글 칸 · 단추 · 출력 어디에 있어도 한 번만 목록을 새로 읽고, 고치던 칸 값은 그대로다' (
+            -not $bad.Count -and (& $mod { ($script:fields | Where-Object { $_.Field.Name -eq 'Target' }).Input.Text }) -ceq 'SRV-10') (@($results.Keys | ForEach-Object { "$_=$($results[$_])" }) -join ' · ')
+        & $mod { Set-Item function:script:Invoke-WtFlowKey $script:testFlowKey }
+        # 끝내기: 셸이 부르는 순서(묻기 → 저장 마무리 → 정리). 앱 안 실행을 멈추고 기록한다
+        & $mod { param($p) Select-WtFlowNode @{ Kind = 'script'; Path = $p }; foreach ($rb in $script:ui.ModeButtons) { $rb.IsChecked = ($rb.Tag.Value -eq 'app') }; Invoke-WtFlowRun } $sleeper
+        $liveProcess = & $mod { $script:run.Process }
+        $liveId = $liveProcess.Id
+        $running.Add(@{ Process = $liveProcess })
+        $liveTab = Get-WtAddon -Id 'workflows'
+        $asks = & $liveTab.ConfirmExit.Pending
+        $savedAll = & $shellMod { Save-WtPendingChanges -Purpose exit -Only 'workflows' }
+        & $liveTab.OnExit
+        Assert-WtTest '업무 함께 꽂기: 끝낼 때 묻지 않고 저장을 마치며, 앱 안 실행을 멈추고 멈춤으로 기록한다' (
+            $asks -eq $false -and $savedAll -eq $true -and -not (& $mod { $script:run }) -and -not (Get-Process -Id $liveId -ErrorAction Ignore) -and @(Get-WtFlowRuns)[0].status -eq 'stopped') "묻기 $asks 저장 $savedAll 기록 $(@(Get-WtFlowRuns)[0].status)"
+    } finally {
+        & $shellMod { param($s) $script:ui = $s.Ui; $script:current = $s.Current; $script:views = $s.Views; $script:navButtons = $s.Buttons } $savedPage
+        if ($liveSource) { $liveSource.RootVisual = $null; $liveSource.Dispose() }
+    }
+    Save-WtFlows @()
+    $view = New-WtTestView 'workflows'
     [void](& $addon.Refresh $view)
 
     # ---- 응답 없는 공유 폴더: 스크립트 폴더 찾기 · 스크립트 읽기 · 프로세스 시작이 돌아오지 않아도 화면은 짧게만 기다린다 ----

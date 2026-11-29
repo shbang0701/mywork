@@ -2565,16 +2565,19 @@ function New-WtPartRow([string]$Title, [int]$Icon) {
     $row
 }
 
-# 모듈 목록의 맨 위 줄: 모듈 이름 + 개수(선택), 오른쪽에 단추들(선택). 개수는 돌려준 Count.Text로 바꾼다
+# 모듈 목록의 맨 위 줄: 모듈 이름 + 개수(선택), 오른쪽에 단추들(선택, 준 순서대로 · 사이 4). 개수는 돌려준 Count.Text로 바꾼다
 function New-WtPartListHead([string]$Title, [object[]]$Buttons = @(), [string]$Count = '') {
     $root = [System.Windows.Controls.DockPanel]::new()
     Set-WtStyle $root 'Part.ListHead'
-    foreach ($button in $Buttons) {
-        $button.VerticalAlignment = 'Center'
-        [System.Windows.Controls.DockPanel]::SetDock($button, 'Right')
-        [void]$root.Children.Add($button)
-    }
     $label = New-WtText $Title 'T.H2'
+    if ($Buttons.Count) {
+        $side = New-WtStack Horizontal 4
+        $side.VerticalAlignment = 'Center'
+        foreach ($button in $Buttons) { $button.VerticalAlignment = 'Center'; [void](Add-WtChild $side $button) }
+        [System.Windows.Controls.DockPanel]::SetDock($side, 'Right')
+        [void]$root.Children.Add($side)
+        $label.Margin = [System.Windows.Thickness]::new(0, 0, 8, 0)
+    }
     $label.TextWrapping = 'NoWrap'
     $label.TextTrimming = 'CharacterEllipsis'
     $label.VerticalAlignment = 'Center'

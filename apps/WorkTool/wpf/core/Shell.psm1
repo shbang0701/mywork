@@ -888,19 +888,24 @@ function Save-WtPendingChanges([ValidateSet('check', 'switch', 'exit')][string]$
     foreach ($a in @(Get-WtAddon -All)) {
         if (-not $a.SavePending -or ($Only -and $a.Id -ne $Only)) { continue }
         while ($true) {
-            $saved = $false
-            try { $saved = (@(& $a.SavePending) | Select-Object -Last 1) -ne $false }
-            catch { Show-WtError $_ "저장 확인: $($a.Title)" }
+            $saved = $false; $where = $a.Title; $partOnly = $false
+            try {
+                $result = @(& $a.SavePending) | Select-Object -Last 1
+                if ($result -is [hashtable]) { $saved = [bool]$result.Saved; if ($result.Title) { $where = "$($a.Title) · $($result.Title)"; $partOnly = $true } }
+                else { $saved = $result -ne $false }
+            } catch { Show-WtError $_ "저장 확인: $($a.Title)" }
             if ($saved) { break }
             if ($Purpose -eq 'check') {
-                Show-WtMessage "$($a.Title) 화면에 저장하지 못한 내용이 있습니다. 저장 오류를 해결한 뒤 다시 시도하세요." '저장 확인' 'Warning'
+                Show-WtMessage "$where 화면에 저장하지 못한 내용이 있습니다. 저장 오류를 해결한 뒤 다시 시도하세요." '저장 확인' 'Warning'
                 return $false
             }
             # 트레이에 숨어 있으면 창을 띄워서 무엇을 저장하지 못했는지 볼 수 있게 한다
             if ($script:window -and -not $script:window.IsVisible) { Show-WtMainWindow }
-            $choice = Show-WtPendingChoice $Purpose $a.Title
+            $choice = Show-WtPendingChoice $Purpose $where
             if ($choice -eq 'retry') { continue }
             if ($choice -eq 'proceed') { break }
+            # 다른 탭에서 끝내려다 취소했으면, 어느 모듈인지 알려 준 탭은 그 화면을 보인다(탭이 실패한 모듈을 이미 골라 두었다)
+            if ($partOnly -and $Purpose -eq 'exit' -and $script:ui -and $script:current -ne $a.Id -and (Get-WtAddon -Id $a.Id)) { [void](Invoke-WtPageSelection $a.Id -NoSave) }
             return $false
         }
     }
@@ -1246,4 +1251,4 @@ function Start-WtApp {
 Export-ModuleMember -Function Get-WtWindow, Select-WtPage, Open-WtPage, Reset-WtViews, Update-WtNav, Update-WtNavBadges, Register-WtKeyOwner, Test-WtKeyOwned,
     New-WtSidePanel, Switch-WtPanelCycle, Set-WtOpacity, Test-WtOpacityNeedsRestart,
     Switch-WtMaximize, Switch-WtFullScreen, Show-WtMainWindow, Exit-WtApp, Import-WtLegacyData, Get-WtLastImport, Start-WtApp,
-    New-WtTrayMenu, Update-WtTrayMenu, Get-WtLaunchTarget
+    New-WtTrayMenu, Update-WtTrayMenu, Get-WtLaunchTarget, Show-WtPendingChoice

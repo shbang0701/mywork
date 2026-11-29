@@ -319,8 +319,8 @@ wpf/
                           검사: Test-Memo.ps1(쓰기 · 탭 · 저장 실패) · Test-MemoEditor.ps1(편집기) · Test-MemoText.ps1(편집 명령) · Test-MemoQuick.ps1(빠른 메모 창)
     docs/                 문서: 폴더 트리 + 파일 목록, 원래 프로그램으로 열기 · 즐겨찾기 (Docs.psm1 · Test-Docs.ps1: 조회 취소 · 목록 가상화)
     active-tasks/         실행 창·탭 표, 선택 닫기, 수동/자동 새로 고침 (ActiveTasks.psm1 · Test-ActiveTasks.ps1: 전용 창 UIA 검사)
-    workflows/            업무: 모듈을 고르는 틀 (Workflows.psm1 · Test-Workflows.ps1: 가짜 모듈로 고르기 · 기억 · 키 나누기 · 저장 · 한 모듈 실패). 하위 폴더 하나 = 모듈 하나
-      scripts/            스크립트 모듈: 스크립트를 폼으로 실행 · 기록 (Scripts.psm1 · Test-Scripts.ps1: 스크립트 읽기 · 실행 · 취소 · 화면, 저장소 scripts/의 약속 검사)
+    workflows/            업무: 모듈을 고르는 틀 (Workflows.psm1 · Test-Workflows.ps1: 가짜 모듈로 고르기 · 기억 · 셸을 거친 키 · 저장 묻기 · 한 모듈 실패). 하위 폴더 하나 = 모듈 하나
+      scripts/            스크립트 모듈: 스크립트를 폼으로 실행 · 기록 (Scripts.psm1 · Test-Scripts.ps1: 스크립트 읽기 · 실행 · 취소 · 화면, 셸 · 틀과 함께 꽂은 한 바퀴, 저장소 scripts/의 약속 검사)
   build/Build-Bundle.ps1  파일 하나로 묶기 → ../dist/WorkTool-WPF.ps1 (탭 폴더의 .psm1만 넣고 검사 파일은 넣지 않는다)
   build/start-worktool.cmd · start-launcher.ps1  개인 PC ZIP의 콘솔 없는 실행 보조 파일 (start-launcher.ps1은 start-dev.cmd도 씀)
   tests/Test-Core.ps1     전체 검사. 코어를 가짜 탭으로 검사하고, 모든 탭을 함께 불러 겹침을 본 뒤, 탭 폴더의 Test-*.ps1을 찾아서 돌린다
@@ -371,6 +371,7 @@ wpf/
     - 주지 않으면 처음 누를 때 만듭니다. 미리 만들 때 `-NewView`는 화면 요소만 만들고, 조회 · 타이머 시작은 `-Refresh`나 화면이 보일 때로 미룹니다.
   - 검사는 같은 폴더의 `Test-<이름>.ps1`에 둡니다. 맨 위에서 `tests/TestKit.ps1`을 점 소싱하고 `Import-WtTestCore` → 자기 모듈 불러오기 → `New-WtTestData`로 임시 데이터를 만듭니다. `tests/Test-Core.ps1`이 찾아서 돌리고, 묶음 파일에는 들어가지 않습니다. 전용 창 · 프로세스를 띄우고 끝내는 검사는 `# 전체 검사 -NoDesktop 제외: 이유` 줄을 두면 `-NoDesktop`일 때 건너뜁니다.
 - **탭 안 모듈**: 탭 하나를 화면 여럿으로 나눌 때는 `addons/<탭>/<모듈>/` 폴더 하나에 모듈 · 검사 · 시험 자료를 두고 `Register-WtPart`로 등록합니다(지금은 업무 탭). 틀 · 다른 모듈 · 코어는 고치지 않습니다. 빼려면 그 폴더를 지웁니다.
+  - 화면 파일은 폴더 이름과 같게 짓고(`scripts/Scripts.psm1`) 그 폴더에서 한 번만 등록합니다. 자료만 있는 폴더는 등록하지 않습니다. `.psm1` 파일 이름은 앱 전체에서 겹치지 않게 짓습니다(원본으로 띄우면 이름이 같은 앞 모듈이 빠짐). `tests/Test-Core.ps1`이 검사합니다.
 
   ```powershell
   Register-WtPart -Parent 'workflows' -Id 'scripts' -Title '스크립트' -Icon 0xE756 -Order 50 `
@@ -380,11 +381,11 @@ wpf/
       -PageKey { param($Key, $Modifiers) Invoke-WtFlowKey $Key $Modifiers } -OnExit { Stop-WtFlows } `
       -Help '도움말 줄' -Shortcuts (, @('F5', '스크립트 목록 새로 고침'))
   ```
-  - `-NewList`는 왼쪽 카드의 목록 요소, `-NewView`는 오른쪽 화면 요소를 돌려줍니다. 처음 고를 때 이 순서로 한 번씩 부르고 그 뒤로는 만든 것을 다시 씁니다. 조회 · 타이머는 `-Refresh`(탭에 들어올 때 · 모듈을 고를 때)로 미룹니다. 목록 맨 위 줄은 `New-WtPartListHead '이름' $단추 '개수'`가 돌려준 `Root`입니다.
-  - 홈 바로 가기는 탭 Id와 항목 키만 남깁니다. 모듈은 자기 항목 키를 `앞글:`로 시작하게 짓고 `-KeyPrefix`로 알립니다. 틀이 앞 글로 모듈을 찾아 고른 뒤 `-OnOpen`을 부르고, `-ShortcutExists`도 그 모듈에 묻습니다. 다른 모듈과 겹치는 앞 글은 등록할 때 거부합니다. `Add-WtUse` · `Set-WtHomePin`의 `-Page`는 탭 Id입니다.
-  - `-PageKey`는 그 모듈이 골라져 있을 때 누른 키를 받습니다(포커스가 왼쪽 메뉴에 있어도). 처리했으면 `$true`입니다. 한글 조합 중인 키는 오지 않습니다.
-  - `-SavePending`은 다른 모듈로 옮길 때도 부릅니다. 이때는 실패해도 묻지 않고 옮깁니다(화면과 고친 내용이 남음). 탭을 떠날 때 · 끝낼 때는 셸이 묻습니다. `-ConfirmExit`는 그 모듈을 골라 보인 다음 묻습니다.
-  - 한 모듈이 실패해도(만들기 · 갱신 · 키 · 저장 · 끝내기) 알리기만 하고 다른 모듈은 그대로 돕니다. 만들지 못한 모듈은 그 자리에 이유와 [다시 시도]를 보입니다.
+  - `-NewList`는 왼쪽 카드의 목록 요소, `-NewView`는 오른쪽 화면 요소를 돌려줍니다. 처음 고를 때 이 순서로 한 번씩 부르고 그 뒤로는 만든 것을 다시 씁니다. 조회 · 타이머는 `-Refresh`(탭에 들어올 때 · 모듈을 고를 때)로 미룹니다. 모듈을 고를 때는 화면에 넣은 다음 부르므로 `-Refresh` 안에서 포커스를 줄 수 있습니다. 목록 맨 위 줄은 `New-WtPartListHead '이름' @($단추들) '개수'`가 돌려준 `Root`입니다.
+  - 홈 바로 가기는 탭 Id와 항목 키만 남깁니다. 모듈은 자기 항목 키를 `앞글:`로 시작하게 짓고 `-KeyPrefix`로 알립니다. 틀이 앞 글로 모듈을 찾아 고른 뒤 `-OnOpen`을 부르고, `-ShortcutExists` · `-ShortcutTitle`(지금 이름)도 그 모듈에 묻습니다. 다른 모듈과 겹치는 앞 글은 등록할 때 거부합니다. `Add-WtUse` · `Set-WtHomePin`의 `-Page`는 탭 Id입니다.
+  - `-PageKey`는 그 모듈이 골라져 있을 때 누른 키를 받습니다(포커스가 모듈 줄 · 왼쪽 메뉴에 있어도). 포커스가 있는 글 칸 · 트리 · 고르기 칸이 먼저 받고 처리하지 않은 키만 옵니다. 글 칸에 치는 글자와 한글 조합 중인 키는 오지 않습니다. 처리했으면 `$true`입니다. 방향키 · Enter · Space · Tab은 왼쪽 메뉴도 쓰므로 여기서 받지 않습니다.
+  - `-SavePending`은 다른 모듈로 옮길 때 · 탭을 떠날 때 · 끝낼 때 부릅니다. 실패하면(`$false`) 모듈 이름으로 다시 시도 · 이동(끝내기) · 취소를 묻고, 취소하면 저장하지 못한 그 모듈이 보입니다. `-ConfirmExit`는 그 모듈을 골라 보인 다음 묻습니다. 이때 저장은 부르지 않습니다(다 물은 뒤 셸이 부름).
+  - 한 모듈이 실패해도(만들기 · 갱신 · 항목 열기 · 키 · 저장 · 끝내기) 알리기만 하고 다른 모듈은 그대로 돕니다. 만들지 못한 모듈은 그 자리에 이유와 [다시 시도]를 보이고, 다음에 들어올 때 다시 만들어 봅니다. 마지막으로 고른 모듈로는 남기지 않습니다.
   - 앱은 `addons` 아래를 전체 경로 순서로 불러서 모듈이 탭보다 먼저 불릴 수도, 나중에 불릴 수도 있습니다. 어느 쪽이든 등록됩니다. 없는 탭 · 꺼진 탭의 모듈은 보이지 않습니다.
   - 등록 항목 전체는 `core/Addons.psm1`의 `Register-WtPart` 주석에 있습니다.
 - **빼기**: 그 폴더를 지웁니다. 그 탭의 도움말 · 단축키 · 검사도 같이 빠지고, 다른 탭과 데이터는 그대로입니다. 잠깐 숨기기만 하려면 설정 → 탭에서 끕니다.

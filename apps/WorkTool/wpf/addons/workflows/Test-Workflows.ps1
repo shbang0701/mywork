@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    업무 탭의 틀을 가짜 모듈 둘로 검사한다: 고르기 · 기억 · 처음 고를 때만 만들기 · 항목 키 나누기 · 단축키 · 저장 · 끝내기 묻기 · 한 모듈 실패.
+    업무 탭의 틀을 가짜 모듈로 검사한다: 고르기 · 기억 · 처음 고를 때만 만들기 · 항목 키 나누기 · 단축키(셸을 거친 키 포함) · 저장 묻기 · 끝내기 묻기 · 한 모듈 실패.
 
 .DESCRIPTION
     tests\Test-Core.ps1이 찾아서 돌린다. 혼자 돌려도 된다. 실제 데이터 폴더(문서\WorkTool)는 쓰지 않는다.
@@ -39,6 +39,7 @@ function Register-WtTestPart([string]$Id, [int]$Order, [string[]]$KeyPrefix, [sw
         $part.Refresh = { [void](& $do 'refresh') }.GetNewClosure()
         $part.OnOpen = { param($OpenArgs) [void](& $do "open $($OpenArgs.Key)") }.GetNewClosure()
         $part.ShortcutExists = { param($Key) & $do "exists $Key" $true }.GetNewClosure()
+        $part.ShortcutTitle = { param($Key) & $do "title $Key" "이름 $Key" }.GetNewClosure()
         $part.PageKey = { param($Key, $Modifiers) & $do "key $Key $Modifiers" ("$Key" -eq 'F9') }.GetNewClosure()
         $part.SavePending = { & $do 'save' $true }.GetNewClosure()
         $part.ConfirmExit = @{ Pending = { & $do 'pending' $false }.GetNewClosure(); Confirm = { & $do 'confirm' $true }.GetNewClosure() }
@@ -56,6 +57,12 @@ try {
     Register-WtTestPart 'one' 10 'one:'
     $mod = Get-Module Workflows
     & $mod { $script:testErrors = [System.Collections.Generic.List[string]]::new(); function script:Show-WtError { param($ErrorRecord, $Where) $script:testErrors.Add("$Where · $($ErrorRecord.Exception.Message)") } }
+    # 저장하지 못했을 때의 물음 (셸의 창 대신). 답은 $choices에서 차례로 꺼내고, 물은 것은 $asked에 남는다
+    $asked = [System.Collections.Generic.List[string]]::new()
+    $choices = [System.Collections.Generic.Queue[string]]::new()
+    $answer = { param($Purpose, $Title) $asked.Add("$Purpose|$Title"); if ($choices.Count) { $choices.Dequeue() } else { 'cancel' } }.GetNewClosure()
+    & $mod { param($a) $script:testAnswer = $a; function script:Show-WtPendingChoice { param($Purpose, $Title) & $script:testAnswer $Purpose $Title } } $answer
+    function Get-WtTestAsked { $text = $asked -join ','; $asked.Clear(); $text }
     function Get-WtTestErrors { & $mod { $text = $script:testErrors -join ','; $script:testErrors.Clear(); $text } }
     $addon = Get-WtAddon -Id 'workflows'
     Assert-WtTest '업무 틀: 메뉴 아이콘 Work E821, 모듈은 틀보다 먼저 · 나중에 불려도 순서대로 받는다' (
@@ -71,6 +78,17 @@ try {
     $act['two:exists two:8'] = $false
     Assert-WtTest '업무 틀: 남아 있는지는 그 모듈이 정한다' ((& $addon.ShortcutExists 'two:8') -eq $false)
     $act.Clear(); $log.Clear()
+    $titles = @((& $addon.ShortcutTitle 'two:7'), (& $addon.ShortcutTitle 'none:7'))
+    $used = Get-WtStamp ([DateTimeOffset]::Now.AddMinutes(-5))
+    [void](Save-WtStore (Open-WtStore 'shortcuts' 1) @([pscustomobject]@{ id = 's1'; page = 'workflows'; key = 'two:7'; title = '옛 이름'; sub = ''; icon = 0xE8A5; uses = @($used); pinned = $false; pinOrder = $null; created = $used; updated = $used }))
+    $act['two:title two:7'] = '새 이름'
+    $shown = @(Get-WtShortcuts)
+    Assert-WtTest '업무 틀: 바로 가기의 이름은 그 모듈이 준 지금 이름이고, 맡은 모듈이 없으면 주지 않는다' ($titles[0] -ceq '이름 two:7' -and $null -eq $titles[1] -and $shown.Count -eq 1 -and $shown[0].Title -ceq '새 이름') "$($titles -join '/') · $($shown.Title)"
+    $act.Clear(); $log.Clear()
+    # 화면을 만들기 전 · 빈 Id: 아무 일도 하지 않는다
+    & $addon.OnOpen @{ Key = 'one:1' }
+    $early = & $mod { Select-WtFramePart ''; Select-WtFramePart 'one' }
+    Assert-WtTest '업무 틀: 화면을 만들기 전의 항목 열기 · 모듈 고르기는 아무것도 하지 않는다' ((Get-WtTestLog) -ceq '' -and ($early -join ',') -ceq 'False,False' -and -not (Get-WtTestErrors))
 
     # 저장 · 끝내기는 화면을 만들지 않아도, 탭을 꺼도 모든 모듈에 묻는다. 하나가 실패해도 나머지는 부른다
     Set-WtSetting 'addons.disabled' @('workflows')
@@ -82,10 +100,11 @@ try {
     $saved = & $addon.SavePending
     & $addon.OnExit
     $errors = Get-WtTestErrors
-    Assert-WtTest '업무 틀: 한 모듈의 저장 · 정리가 실패해도 다른 모듈은 부르고, 저장 실패는 $false로 알린다' (
-        $saved -eq $false -and (Get-WtTestLog) -ceq 'one:save,two:save,one:exit,two:exit' -and $errors -ceq '저장 확인: 가짜 one · 저장 실패,끝내기 전 정리: 가짜 one · 정리 실패') $errors
+    Assert-WtTest '업무 틀: 한 모듈의 저장 · 정리가 실패해도 다른 모듈은 부르고, 저장하지 못한 첫 모듈의 이름을 알린다' (
+        $saved -is [hashtable] -and -not $saved.Saved -and $saved.Title -ceq '가짜 one' -and (Get-WtTestLog) -ceq 'one:save,two:save,one:exit,two:exit' -and $errors -ceq '저장 확인: 가짜 one · 저장 실패,끝내기 전 정리: 가짜 one · 정리 실패') $errors
     $act.Clear(); $act['two:save'] = $false
-    Assert-WtTest '업무 틀: 모듈 하나가 저장하지 못하면 탭도 $false' ((& $addon.SavePending) -eq $false)
+    $saved = & $addon.SavePending
+    Assert-WtTest '업무 틀: 모듈 하나가 저장하지 못하면 그 이름으로 알린다' ($saved -is [hashtable] -and -not $saved.Saved -and $saved.Title -ceq '가짜 two')
     $act.Clear(); $log.Clear()
     $none = & $addon.ConfirmExit.Pending
     $act['one:pending'] = { throw '묻기 실패' }; $act['two:pending'] = $true
@@ -117,9 +136,26 @@ try {
     Invoke-WtTestRow 'one'
     $f = Get-WtTestFrame
     $calls = Get-WtTestLog
-    Assert-WtTest 'WPF 업무 틀: 다시 고르면 만든 요소를 그대로 쓰고 갱신만 한다 (앞 모듈이 저장하지 못해도 화면은 남으므로 옮긴다)' (
-        $calls -ceq 'two:save,one:refresh' -and [object]::ReferenceEquals($f.List, $oneList) -and [object]::ReferenceEquals($f.View, $oneView) -and (Get-WtSetting 'workflows.part') -ceq 'one') $calls
+    $ask = Get-WtTestAsked
+    Assert-WtTest 'WPF 업무 틀: 저장하지 못한 모듈을 떠나려 하면 모듈 이름으로 묻고, [취소]하면 그 모듈에 남는다 (모듈 줄도)' (
+        $calls -ceq 'two:save' -and $ask -ceq 'switch|업무 · 가짜 two' -and $f.Part -ceq 'two' -and $f.View.Text -ceq '화면 two' -and $f.Rows['two'].IsChecked -and -not $f.Rows['one'].IsChecked -and (Get-WtSetting 'workflows.part') -ceq 'two') "$calls / $ask / $($f.Part)"
+    & $addon.OnOpen @{ Key = 'one:1' }
+    $calls = Get-WtTestLog
+    $ask = Get-WtTestAsked
+    Assert-WtTest 'WPF 업무 틀: 항목을 열다 [취소]해도 남고, 그 항목은 열지 않는다' ($calls -ceq 'two:save' -and $ask -ceq 'switch|업무 · 가짜 two' -and (Get-WtTestFrame).Part -ceq 'two') "$calls / $ask"
+    $choices.Enqueue('retry'); $choices.Enqueue('proceed')
+    Invoke-WtTestRow 'one'
+    $f = Get-WtTestFrame
+    $calls = Get-WtTestLog
+    $ask = Get-WtTestAsked
+    Assert-WtTest 'WPF 업무 틀: [다시 시도]면 다시 저장해 보고 [이동]이면 옮긴다. 만든 요소는 그대로 쓰고 갱신만 한다' (
+        $calls -ceq 'two:save,two:save,one:refresh' -and $ask -ceq 'switch|업무 · 가짜 two,switch|업무 · 가짜 two' -and [object]::ReferenceEquals($f.List, $oneList) -and [object]::ReferenceEquals($f.View, $oneView) -and (Get-WtSetting 'workflows.part') -ceq 'one') "$calls / $ask"
+    # 탭을 떠날 때 · 끝낼 때: 저장하지 못한 첫 모듈을 골라 보이고 이름을 알린다 (그 모듈로 옮기는 동안 저장은 다시 부르지 않는다)
+    $saved = & $addon.SavePending
+    $calls = Get-WtTestLog
+    Assert-WtTest 'WPF 업무 틀: 탭의 저장 마무리가 실패하면 저장하지 못한 모듈을 보인다' ($saved.Title -ceq '가짜 two' -and (Get-WtTestFrame).Part -ceq 'two' -and $calls -ceq 'one:save,two:save,two:refresh' -and -not (Get-WtTestAsked) -and (Get-WtSetting 'workflows.part') -ceq 'one') $calls
     $act.Clear()
+    Invoke-WtTestRow 'one'; $log.Clear()
     Invoke-WtTestRow 'one'
     Assert-WtTest 'WPF 업무 틀: 고른 모듈을 또 눌러도 아무것도 다시 하지 않는다' ((Get-WtTestLog) -ceq '' -and (Get-WtTestFrame).Rows['one'].IsChecked)
     Set-WtSetting 'workflows.part' 'two'
@@ -141,22 +177,34 @@ try {
     & $addon.OnOpen @{ Key = 'none:1' }
     & $addon.OnOpen @{}
     $calls = Get-WtTestLog
+    $act['two:open two:5'] = { throw '열기 실패' }
+    & $addon.OnOpen @{ Key = 'two:5' }
+    $errors = Get-WtTestErrors
+    Assert-WtTest 'WPF 업무 틀: 항목을 열다 실패하면 알린다' ($errors -ceq '업무 · 가짜 two · 열기 실패') $errors
+    $act.Clear(); $log.Clear()
     Assert-WtTest 'WPF 업무 틀: 이미 고른 모듈이면 다시 갱신하지 않고, 맡은 모듈이 없는 키 · 빈 인자는 그대로 둔다' ($calls -ceq 'two:open two:4' -and (Get-WtTestFrame).Part -ceq 'two') $calls
 
     # ---- 끝내기 전 묻기: 물을 모듈을 골라 보인 다음 묻는다 ----
     $act['one:pending'] = $true; $act['two:pending'] = $true
     $ok = & $addon.ConfirmExit.Confirm
     $calls = Get-WtTestLog
-    Assert-WtTest 'WPF 업무 틀: 끝내기 전에 물을 모듈을 순서대로 골라 묻는다' (
-        $ok -eq $true -and $calls -ceq 'one:pending,two:pending,two:save,one:refresh,one:confirm,one:save,two:refresh,two:confirm') $calls
+    Assert-WtTest 'WPF 업무 틀: 끝내기 전에 물을 모듈을 순서대로 골라 묻는다 (저장은 부르지 않는다: 다 물은 뒤 셸이 부른다)' (
+        $ok -eq $true -and $calls -ceq 'one:pending,two:pending,one:refresh,one:confirm,two:refresh,two:confirm') $calls
     $act['one:confirm'] = $false
     $ok = & $addon.ConfirmExit.Confirm
     $calls = Get-WtTestLog
-    Assert-WtTest 'WPF 업무 틀: 한 모듈이 취소하면 뒤 모듈은 묻지 않고 끝내지 않는다' ($ok -eq $false -and $calls -notlike '*two:confirm*' -and (Get-WtTestFrame).Part -ceq 'one') $calls
+    Assert-WtTest 'WPF 업무 틀: 한 모듈이 취소하면 뒤 모듈은 묻지 않고 끝내지 않는다 (아무것도 저장하지 않음)' ($ok -eq $false -and $calls -ceq 'one:pending,two:pending,one:refresh,one:confirm' -and (Get-WtTestFrame).Part -ceq 'one') $calls
     $act['one:confirm'] = { throw '묻다 실패' }
     $ok = & $addon.ConfirmExit.Confirm
     $errors = Get-WtTestErrors
     Assert-WtTest 'WPF 업무 틀: 묻다 실패한 모듈은 알리고 끝내기를 막지 않는다' ($ok -eq $true -and $errors -ceq '끝내기 확인: 가짜 one · 묻다 실패') $errors
+    # 업무 화면이 떠 있는 채 설정에서 탭을 끄고 끝내도 물을 모듈이 보인다
+    Invoke-WtTestRow 'two'; $act.Clear(); $log.Clear()
+    $act['one:pending'] = $true; $act['one:confirm'] = $false
+    Set-WtSetting 'addons.disabled' @('workflows')
+    $ok = & $addon.ConfirmExit.Confirm
+    Set-WtSetting 'addons.disabled' @()
+    Assert-WtTest 'WPF 업무 틀: 꺼진 탭이어도 물을 모듈을 골라 보인다' ($ok -eq $false -and (Get-WtTestFrame).Part -ceq 'one' -and (Get-WtTestFrame).View.Text -ceq '화면 one')
     $act.Clear(); $log.Clear()
 
     # ---- 한 모듈이 실패해도 다른 모듈은 돈다 ----
@@ -164,19 +212,31 @@ try {
     Set-WtSetting 'workflows.part' 'two'
     $view = New-WtTestView 'workflows'
     [void](& $addon.Refresh $view)
+    & $addon.OnOpen @{ Key = 'two:9' }   # 셸의 Open-WtPage 순서: 만들기 → Refresh → OnOpen
+    $calls = Get-WtTestLog
     $f = Get-WtTestFrame
     $texts = @(Get-WtTestTexts $f.View)
     Assert-WtTest 'WPF 업무 틀: 모듈을 만들지 못하면 이유와 [다시 시도]를 그 자리에 보이고, 모듈 줄은 그대로다' (
         -not $f.Ready -and $null -eq $f.List -and $texts -contains '가짜 two 화면을 만들지 못했습니다: 화면 실패' -and $texts -contains '다시 시도' -and $f.Rows['two'].IsChecked -and $f.Rows.Count -eq 2) ($texts -join ' / ')
-    $log.Clear()
+    Assert-WtTest 'WPF 업무 틀: 처음 만들다 실패하면 같은 들어오기에서는 다시 만들지 않고, 항목도 넘기지 않는다' ($calls -ceq 'two:list,two:view') $calls
+    [void](& $addon.Refresh $view)
     & $addon.OnOpen @{ Key = 'two:9' }
+    $calls = Get-WtTestLog
+    Assert-WtTest 'WPF 업무 틀: 다음에 들어오면 다시 한 번만 만들어 본다' ($calls -ceq 'two:list,two:view') $calls
     $key = & $mod { Invoke-WtFrameKey ([System.Windows.Input.Key]::F9) ([System.Windows.Input.ModifierKeys]::None) }
-    Assert-WtTest 'WPF 업무 틀: 만들지 못한 모듈에는 항목 · 키를 넘기지 않는다' ($key -eq $false -and (Get-WtTestLog) -notmatch 'open|key')
+    Assert-WtTest 'WPF 업무 틀: 만들지 못한 모듈에는 키를 넘기지 않는다' ($key -eq $false -and (Get-WtTestLog) -ceq '')
+    # 미리 만들기(WarmUp)로 실패한 것은 들어오기가 아니다: 화면이 쉰 뒤 들어오면 다시 만든다
+    $view = New-WtTestView 'workflows'; $log.Clear()
+    [System.Windows.Threading.Dispatcher]::CurrentDispatcher.Invoke([Action]{}, [System.Windows.Threading.DispatcherPriority]::ApplicationIdle)
+    [void](& $addon.Refresh $view)
+    $calls = Get-WtTestLog
+    Assert-WtTest 'WPF 업무 틀: 미리 만들다 실패한 모듈은 들어올 때 다시 만든다' ($calls -ceq 'two:list,two:view') $calls
     Invoke-WtTestRow 'one'
     $f = Get-WtTestFrame
     $calls = Get-WtTestLog
-    Assert-WtTest 'WPF 업무 틀: 다른 모듈은 그대로 고를 수 있다' ($f.Ready -and $f.View.Text -ceq '화면 one' -and $calls -ceq 'two:save,one:list,one:view,one:refresh') $calls
+    Assert-WtTest 'WPF 업무 틀: 다른 모듈은 그대로 고를 수 있다' ($f.Ready -and $f.View.Text -ceq '화면 one' -and $calls -ceq 'one:list,one:view,one:refresh' -and (Get-WtSetting 'workflows.part') -ceq 'one') $calls
     Invoke-WtTestRow 'two'
+    Assert-WtTest 'WPF 업무 틀: 만들지 못한 모듈은 마지막으로 고른 모듈로 남기지 않는다' ((Get-WtTestFrame).Rows['two'].IsChecked -and -not (Get-WtTestFrame).Ready -and (Get-WtSetting 'workflows.part') -ceq 'one')
     $act.Clear(); $log.Clear()
     $retry = Get-WtVisualChild (Get-WtTestFrame).View ([System.Windows.Controls.Button])
     if (-not $retry) {
@@ -200,7 +260,7 @@ try {
     $act.Clear(); $log.Clear()
 
     # ---- 배치 · 단축키: 숨김 호스트에 놓고 본다. 내용 크기는 창 1280×672 · 1024×640에서 메뉴 48 · 오른쪽 8 · 제목 줄 32 · 상태 줄 쪽 32를 뺀 것 ----
-    Register-WtPart -Parent 'workflows' -Id 'three' -Title '보조 칸이 있는 가짜' -Order 30 -NewList { (New-WtPartListHead '가짜 목록' (New-WtButton '' -Kind Icon -Icon 0xE710 -ToolTip '더하기') '6').Root } -NewView {
+    Register-WtPart -Parent 'workflows' -Id 'three' -Title '보조 칸이 있는 가짜' -Order 30 -NewList { (New-WtPartListHead '가짜 목록' @((New-WtButton '' -Kind Icon -Icon 0xE710 -ToolTip '더하기'), (New-WtButton '' -Kind Icon -Icon 0xE712 -ToolTip '더 보기')) '6').Root } -NewView {
         $g = [System.Windows.Controls.Grid]::new()
         foreach ($w in [System.Windows.GridLength]::new(1, 'Star'), [System.Windows.GridLength]::Auto) { $c = [System.Windows.Controls.ColumnDefinition]::new(); $c.Width = $w; $g.ColumnDefinitions.Add($c) }
         $s = New-WtSidePanel -Content (New-WtText '보조') -Key 'test.frame.side' -Title '보조' -Width 288
@@ -225,7 +285,7 @@ try {
         @{ Left = (& $box $f.Left.FindName('Expanded')); LeftShown = "$($f.Left.FindName('Expanded').Visibility)"; Rail = "$($f.Left.FindName('Rail').Visibility)"; Rows = @(foreach ($id in 'one', 'two', 'three') { & $box $f.Rows[$id] })
             Divider = (& $box $f.Divider); List = (& $box $f.List); View = (& $box $f.View); Bar = $f.Rows['three'].Template.FindName('SelectedBar', $f.Rows['three']); Back = [string]$f.Rows['three'].Background.Color
             OtherBar = "$($f.Rows['one'].Template.FindName('SelectedBar', $f.Rows['one']).Visibility)"; Selected = [string]$view.FindResource('B.Bg.Selected').Color; Weight = $f.Rows['three'].FontWeight.ToOpenTypeWeight()
-            Title = $f.Left.FindName('Title').Text; Head = @(foreach ($run in $f.List.Children[1].Inlines) { $run.Text }) -join ''; HeadButton = [string]$f.List.Children[0].ToolTip }
+            Title = $f.Left.FindName('Title').Text; Head = @(foreach ($run in $f.List.Children[1].Inlines) { $run.Text }) -join ''; HeadButtons = @(foreach ($button in $f.List.Children[0].Children) { @{ Tip = [string]$button.ToolTip; At = (& $box $button) } }); HeadTitle = (& $box $f.List.Children[1]) }
     }
     try {
         $params = [System.Windows.Interop.HwndSourceParameters]::new('Workflows frame test')
@@ -242,7 +302,10 @@ try {
         Assert-WtTest 'WPF 업무 틀 숨김 배치: 최소 창 1024×640에서도 왼쪽 카드가 접히지 않고 모듈 줄 · 목록이 보인다' (
             $small.LeftShown -eq 'Visible' -and $small.Rail -eq 'Collapsed' -and $small.Left.Width -eq 240 -and $small.Left.Height -eq 576 -and $small.Rows[2].Bottom -lt $small.List.Top -and $small.List.Height -ge 40 -and
             [Math]::Abs($small.View.Right - 968) -le 0.5) "왼쪽 $($small.Left) · 목록 $($small.List) · 화면 $($small.View)"
-        Assert-WtTest 'WPF 업무 틀: 목록 머리는 이름 + 개수 + 오른쪽 단추' ($small.Head -ceq '가짜 목록  6' -and $small.HeadButton -ceq '더하기') "$($small.Head) / $($small.HeadButton)"
+        $hb = $small.HeadButtons
+        Assert-WtTest 'WPF 업무 틀 숨김 배치: 목록 머리는 이름 + 개수, 오른쪽 끝에 단추가 준 순서대로 사이 4, 이름과 8 이상 띄운다' (
+            $small.Head -ceq '가짜 목록  6' -and $hb.Count -eq 2 -and ($hb.Tip -join ',') -ceq '더하기,더 보기' -and $hb[1].At.Left - $hb[0].At.Right -eq 4 -and
+            [Math]::Abs($hb[1].At.Right - $small.List.Right) -le 0.5 -and $hb[0].At.Left - $small.HeadTitle.Right -ge 7.5) "$($small.Head) / $($hb.Tip -join ',') / $($hb[0].At) $($hb[1].At) / 이름 $($small.HeadTitle) / 목록 $($small.List)"
         # Ctrl+Shift+B가 고르는 보조 칸은 나누기 전과 같이 모듈 화면의 오른쪽 칸이다. 왼쪽 카드는 자기 단추로만 접는다
         $panels = & $shell { param($v) @(Get-WtSidePanels $v) } $view
         $cycle = @($panels | Where-Object { -not $_.Independent })
@@ -255,24 +318,102 @@ try {
         $opened = & $place 1280 1224 608
         Assert-WtTest 'WPF 업무 틀: 왼쪽 카드를 접으면 레일 28만 남고 화면이 넓어지며, 펴면 그대로 돌아온다 (설정 workflows.listCollapsed)' (
             $foldedSetting -and $folded.Rail -eq 'Visible' -and $folded.View.Left -eq 36 -and -not [bool](Get-WtSetting 'workflows.listCollapsed') -and $opened.View.Left -eq 248 -and $opened.Rail -eq 'Collapsed') "$($folded.View) → $($opened.View)"
-        # 키: 화면 맨 위 요소에 온 키(셸이 다시 올린 키 포함)를 고른 모듈에만 넘긴다. 보조 키는 아무것도 안 누른 상태로 바꿔 본다(사용자 키보드와 상관없게)
-        & $mod { function script:Get-WtKeyModifiers { [System.Windows.Input.ModifierKeys]::Control } }
-        Invoke-WtTestRow 'two'; $log.Clear()
-        $send = {
-            param($Key)
-            $e = [System.Windows.Input.KeyEventArgs]::new([System.Windows.Input.Keyboard]::PrimaryDevice, $source, 0, $Key)
-            $e.RoutedEvent = [System.Windows.Input.Keyboard]::PreviewKeyDownEvent
-            $view.RaiseEvent($e)
-            $e.Handled
-        }
-        $handled = @((& $send ([System.Windows.Input.Key]::F9)), (& $send ([System.Windows.Input.Key]::N)), (& $send ([System.Windows.Input.Key]::ImeProcessed)))
-        $calls = Get-WtTestLog
-        Invoke-WtTestRow 'three'; $log.Clear()
-        $bare = & $send ([System.Windows.Input.Key]::F9)
-        Assert-WtTest 'WPF 업무 틀: 키는 고른 모듈에만 보조 키와 함께 넘기고 처리했을 때만 막는다 (한글 조합 중인 키 · 키를 안 받는 모듈은 그냥 둠)' (
-            ($handled -join ',') -ceq 'True,False,False' -and $calls -ceq 'two:key F9 Control,two:key N Control' -and $bare -eq $false) "$($handled -join ',') / $calls"
     } finally {
         & $shell { param($w) $script:window = $w } $savedWindow
+        if ($source) { $source.RootVisual = $null; $source.Dispose(); $source = $null }
+    }
+
+    # ---- 키 · 포커스: 셸의 창 키 처리(Invoke-WtShellKey)를 붙인 숨김 호스트에 왼쪽 메뉴 단추와 화면 자리를 두고, 키를 입력 통로(InputManager)로 흘린다 ----
+    # (PreviewKeyDown이 내려가고, 아무도 처리하지 않으면 KeyDown이 올라온다. 실제 키를 눌렀을 때와 같은 길이고 OS 입력은 만들지 않는다)
+    $keys = @{ Greedy = $false }
+    $seenKeys = $log
+    Register-WtPart -Parent 'workflows' -Id 'four' -Title '칸이 있는 가짜' -Order 40 -NewList {
+        $tree = [System.Windows.Controls.TreeView]::new()
+        foreach ($n in 1, 2) { $item = [System.Windows.Controls.TreeViewItem]::new(); $item.Header = "줄 $n"; [void]$tree.Items.Add($item) }
+        $keys.Tree = $tree
+        $tree
+    }.GetNewClosure() -NewView {
+        $stack = [System.Windows.Controls.StackPanel]::new()
+        $keys.Box = [System.Windows.Controls.TextBox]::new()
+        $keys.Combo = [System.Windows.Controls.ComboBox]::new(); foreach ($n in '가', '나', '다') { [void]$keys.Combo.Items.Add($n) }; $keys.Combo.SelectedIndex = 0
+        foreach ($x in $keys.Box, $keys.Combo) { [void]$stack.Children.Add($x) }
+        $stack
+    }.GetNewClosure() -Refresh { $keys.Focused = Set-WtInputFocus $keys.Box }.GetNewClosure() -PageKey { param($Key, $Modifiers) $seenKeys.Add("four:key $Key $Modifiers"); $keys.Greedy -or $Key -eq 'F9' }.GetNewClosure()
+    $savedShell = & $shell { @{ Ui = $script:ui; Current = $script:current; Views = $script:views; Buttons = $script:navButtons } }
+    try {
+        Set-WtSetting 'workflows.part' 'one'
+        $nav = [System.Windows.Controls.RadioButton]::new(); $nav.Content = '가짜 메뉴'
+        $pageHost = [System.Windows.Controls.ContentControl]::new(); $pageHost.Focusable = $false
+        $keyHost = [System.Windows.Controls.DockPanel]::new()
+        $keyHost.Resources.MergedDictionaries.Add((New-WtThemeDictionary)); $keyHost.Resources.MergedDictionaries.Add((Get-WtStyleDictionary))
+        [System.Windows.Controls.DockPanel]::SetDock($nav, 'Left')
+        foreach ($x in $nav, $pageHost) { [void]$keyHost.Children.Add($x) }
+        $params = [System.Windows.Interop.HwndSourceParameters]::new('Workflows key test')
+        $params.WindowStyle = 0; $params.Width = 1280; $params.Height = 640
+        $source = [System.Windows.Interop.HwndSource]::new($params); $source.RootVisual = $keyHost
+        & $shell {
+            param($HostElement, $Page, $Answer)
+            $HostElement.Add_PreviewKeyDown({ param($s, $e) Invoke-WtShellKey $e })
+            $script:ui = @{ PageHost = $Page }; $script:navButtons = @{}; $script:views = @{}; $script:current = $null
+            $script:testAnswer = $Answer
+            function script:Show-WtPendingChoice { param($Purpose, $Title) & $script:testAnswer $Purpose $Title }
+        } $keyHost $pageHost $answer
+        $press = {
+            param($Target, [System.Windows.Input.Key]$Key, [System.Windows.Input.ModifierKeys]$Modifiers = [System.Windows.Input.ModifierKeys]::None)
+            & $mod { param($m) $script:testModifiers = $m; function script:Get-WtKeyModifiers { $script:testModifiers } } $Modifiers
+            if ($Target) { [void]$Target.Focus() }
+            $e = [System.Windows.Input.KeyEventArgs]::new([System.Windows.Input.Keyboard]::PrimaryDevice, $source, 0, $Key)
+            $e.RoutedEvent = [System.Windows.Input.Keyboard]::PreviewKeyDownEvent
+            [void][System.Windows.Input.InputManager]::Current.ProcessInput($e)
+            Get-WtTestLog
+        }
+        Register-WtAddon -Id 'frame-other' -Title '다른 탭' -NewView { New-WtText '다른 화면' }
+        $log.Clear(); [void](Get-WtTestErrors)
+        Open-WtPage -Id 'workflows' -Args @{ Key = 'one:1' }
+        $keyHost.Measure([System.Windows.Size]::new(1280, 640)); $keyHost.Arrange([System.Windows.Rect]::new(0, 0, 1280, 640)); $keyHost.UpdateLayout()
+        $calls = Get-WtTestLog
+        Assert-WtTest 'WPF 업무 틀 · 셸: 바로 가기를 열면 만들기 → 갱신 → 항목 열기를 한 번씩 부른다' ($calls -ceq 'one:list,one:view,one:refresh,one:open one:1') $calls
+        Invoke-WtTestRow 'four'
+        Assert-WtTest 'WPF 업무 틀: 모듈을 고르면 화면에 넣은 다음 갱신해서, 갱신 안의 포커스가 먹는다' ($keys.Focused -eq $true -and $keys.Box.IsKeyboardFocused -and (Get-WtTestLog) -ceq 'one:save') "포커스 $($keys.Focused)"
+        # 글 칸이 먼저 받는다: 모듈이 무슨 키든 처리한다고 해도 지우기 · 되돌리기 · 글자 · 한글 조합은 가지 않는다
+        $keys.Greedy = $true
+        $keys.Box.Text = 'abc'; $keys.Box.CaretIndex = 1
+        $typed = @((& $press $keys.Box Delete), (& $press $keys.Box Back), (& $press $keys.Box N), (& $press $keys.Box D7), (& $press $keys.Box Space), (& $press $keys.Box OemPeriod Shift), (& $press $keys.Box ImeProcessed))
+        Assert-WtTest 'WPF 업무 틀: 글 칸에 포커스가 있으면 Delete · Back · Space · 글자 · 한글 조합은 글 칸이 받고 모듈에 가지 않는다' (($typed -join '') -ceq '' -and $keys.Box.Text -ceq ' c') "'$($typed -join '|')' 글 '$($keys.Box.Text)'"
+        $passed = @((& $press $keys.Box F9), (& $press $keys.Box N Control), (& $press $keys.Box Escape))
+        Assert-WtTest 'WPF 업무 틀: 글 칸이 쓰지 않는 키(F9 · Ctrl+N · Esc)는 모듈에 한 번씩만 간다' (($passed -join '|') -ceq 'four:key F9 None|four:key N Control|four:key Escape None') ($passed -join '|')
+        $keys.Tree.Items[0].IsSelected = $true
+        $inTree = & $press $keys.Tree.Items[0] Down
+        $inTree += & $press $keys.Combo Down
+        Assert-WtTest 'WPF 업무 틀: 트리 · 고르기 칸의 방향키는 그 칸이 받고 모듈에 가지 않는다' ($inTree -ceq '' -and $keys.Tree.Items[1].IsSelected -and $keys.Combo.SelectedIndex -eq 1) "'$inTree' 트리 $($keys.Tree.Items[1].IsSelected) 고르기 $($keys.Combo.SelectedIndex)"
+        $fromTree = & $press $keys.Tree.Items[0] Delete
+        $fromRow = & $press (Get-WtTestFrame).Rows['four'] Delete
+        Assert-WtTest 'WPF 업무 틀: 트리 · 모듈 줄에 포커스가 있으면 남은 키(Delete)가 모듈에 한 번 간다' ($fromTree -ceq 'four:key Delete None' -and $fromRow -ceq 'four:key Delete None') "$fromTree / $fromRow"
+        # 포커스가 틀 밖(왼쪽 메뉴)이면 셸이 탭의 PageKey로 넘긴다
+        $fromNav = @((& $press $nav F9), (& $press $nav ImeProcessed))
+        $keys.Greedy = $false
+        $fromNav += & $press $nav F8
+        Assert-WtTest 'WPF 업무 틀 · 셸: 왼쪽 메뉴에 포커스가 있어도 키가 모듈에 한 번만 가고, 한글 조합 중인 키는 가지 않는다' (($fromNav -join '|') -ceq 'four:key F9 None||four:key F8 None' -and $nav.IsKeyboardFocused) ($fromNav -join '|')
+        Invoke-WtTestRow 'three'; $log.Clear()
+        Assert-WtTest 'WPF 업무 틀: 키를 안 받는 모듈에서는 아무 일도 없다' ((& $press $nav F9) -ceq '' -and (& $press (Get-WtTestFrame).Rows['three'] F9) -ceq '')
+        # 셸을 거친 저장 묻기: 탭을 떠나다 취소 · 다른 탭에서 끝내다 취소
+        Invoke-WtTestRow 'two'; Invoke-WtTestRow 'one'; $log.Clear(); [void](Get-WtTestAsked)
+        $act['two:save'] = $false
+        Select-WtPage 'frame-other'
+        $at = & $shell { $script:current }
+        $ask = Get-WtTestAsked
+        Assert-WtTest 'WPF 업무 틀 · 셸: 탭을 옮기다 저장하지 못해 취소하면 업무에 남고, 저장하지 못한 모듈이 이름과 함께 보인다' ($at -ceq 'workflows' -and $ask -ceq 'switch|업무 · 가짜 two' -and (Get-WtTestFrame).Part -ceq 'two') "$at / $ask / $((Get-WtTestFrame).Part)"
+        $choices.Enqueue('proceed')
+        Select-WtPage 'frame-other'
+        $at = & $shell { $script:current }
+        $act.Clear(); $act['one:save'] = $false; $log.Clear(); [void](Get-WtTestAsked)
+        $ok = & $shell { Save-WtPendingChanges -Purpose exit }
+        $back = & $shell { $script:current }
+        $ask = Get-WtTestAsked
+        Assert-WtTest 'WPF 업무 틀 · 셸: 다른 탭에서 끝내다 저장하지 못해 취소하면 업무 탭의 그 모듈을 보인다' ($at -ceq 'frame-other' -and $ok -eq $false -and $back -ceq 'workflows' -and $ask -ceq 'exit|업무 · 가짜 one' -and (Get-WtTestFrame).Part -ceq 'one') "$at → $back / $ask / $((Get-WtTestFrame).Part)"
+        $act.Clear(); $log.Clear()
+    } finally {
+        & $shell { param($s) $script:ui = $s.Ui; $script:current = $s.Current; $script:views = $s.Views; $script:navButtons = $s.Buttons } $savedShell
         if ($source) { $source.RootVisual = $null; $source.Dispose(); $source = $null }
     }
 

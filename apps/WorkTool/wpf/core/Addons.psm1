@@ -54,6 +54,7 @@ function ConvertTo-WtExitEntry([string]$Owner, $ConfirmExit) {
   OnExit       { } → 끝내기 직전(SavePending 확인 뒤) 타이머·조회 등 실행 자원을 정리한다 (선택)
   SavePending  { } → 이 화면을 떠날 때 · 끝낼 때 저장. 실패하면 $false를 돌려준다.
                      그러면 셸이 다시 시도 · 저장하지 않고 이동(끝내기) · 취소를 묻는다 (선택)
+                     화면 일부(모듈)만 실패했으면 @{ Saved = $false; Title = '이름' }을 돌려준다. 물음에 그 이름도 보이고, 끝내기를 취소하면 그 탭을 보인다
   ConfirmExit  끝내면 사라질 내용(저장하지 않은 편집 폼 등)이 있을 때 끝내기 전에 사용자에게 묻는 자리 (선택)
                @{ Pending = { } → 물을 것이 있으면 $true. 묻지 않고 빨리 판단만 한다
                   Confirm = { } → 묻고, 끝내도 되면 $true · 취소(또는 저장 실패)면 $false. Pending이 $true일 때만 부른다 }
@@ -200,12 +201,13 @@ function Register-WtAddon {
                틀이 이것으로 모듈을 찾는다. 디스크를 보지 않고 정해야 해서 글로 둔다. 같은 탭의 다른 모듈과 겹치면 안 된다
   OnOpen       { param($OpenArgs) } → KeyPrefix에 맞는 항목 열기. 이 모듈을 고르고 Refresh한 뒤 부른다 (선택)
   ShortcutExists { param($Key) } → 그 항목이 남아 있으면 $true (선택). 없으면 남아 있는 것으로 본다
+  ShortcutTitle  { param($Key) } → 그 항목의 지금 이름. 비거나 실패하면 연 때 남긴 이름을 쓴다 (선택)
   PageKey      { param($Key, $Modifiers) } → 이 모듈이 골라져 있을 때 누른 키. 포커스가 모듈 줄 · 왼쪽 메뉴에 있어도 온다.
-               처리했으면 $true. 한글 조합 중인 키는 오지 않는다 (선택)
+               포커스가 있는 글 칸 · 트리 · 고르기 칸이 먼저 받고 처리하지 않은 키만 온다. 글 칸에 치는 글자와 한글 조합 중인 키는 오지 않는다.
+               처리했으면 $true. 방향키 · Enter · Space · Tab은 왼쪽 메뉴 · 모듈 줄도 쓰므로 여기서 받지 않는다 (선택)
   SavePending  { } → 다른 모듈로 옮길 때 · 탭을 떠날 때 · 끝낼 때 저장. 실패하면 $false.
-                     탭을 떠날 때 · 끝낼 때는 셸이 다시 시도 · 그대로 진행 · 취소를 묻는다.
-                     모듈만 옮길 때는 묻지 않는다: 화면과 고친 내용이 그대로 남는다 (선택)
-  ConfirmExit  @{ Pending = { }; Confirm = { } } 끝내기 전에 묻기. 뜻은 Register-WtAddon과 같고, Confirm 앞에 그 모듈을 고른다 (선택)
+                     그러면 다시 시도 · 저장하지 않고 이동(끝내기) · 취소를 묻고, 취소하면 이 모듈이 보인 채로 남는다 (선택)
+  ConfirmExit  @{ Pending = { }; Confirm = { } } 끝내기 전에 묻기. 뜻은 Register-WtAddon과 같고, Confirm 앞에 그 모듈을 고른다(저장은 부르지 않음) (선택)
   OnExit       { } → 끝내기 직전 타이머 · 조회 등 실행 자원 정리 (선택)
   Help         도움말 「탭」의 탭 설명에 이어 붙일 줄 (선택)
   Shortcuts    도움말 「단축키」의 탭 묶음에 넣을 줄. 모양은 Register-WtAddon과 같다 (선택).
@@ -224,6 +226,7 @@ function Register-WtPart {
         [ValidatePattern('^[a-z0-9-]+:$', Options = 'None')][string[]]$KeyPrefix = @(),
         [scriptblock]$OnOpen,
         [scriptblock]$ShortcutExists,
+        [scriptblock]$ShortcutTitle,
         [scriptblock]$PageKey,
         [scriptblock]$SavePending,
         [hashtable]$ConfirmExit,
@@ -245,16 +248,18 @@ function Register-WtPart {
     $script:parts.Add(@{
             Parent = $Parent; Id = $Id; Title = $Title; Icon = $Icon; Order = $Order
             NewList = $NewList; NewView = $NewView; Refresh = $Refresh
-            KeyPrefix = @($KeyPrefix); OnOpen = $OnOpen; ShortcutExists = $ShortcutExists; PageKey = $PageKey
+            KeyPrefix = @($KeyPrefix); OnOpen = $OnOpen; ShortcutExists = $ShortcutExists; ShortcutTitle = $ShortcutTitle; PageKey = $PageKey
             SavePending = $SavePending; ConfirmExit = $exitEntry; OnExit = $OnExit
             Help = @($Help); Shortcuts = $keyRows
         })
 }
 
-# 모듈을 순서대로 돌려준다. -All이 없으면 없는 탭 · 꺼진 탭의 모듈은 뺀다 (끝내기 정리처럼 꺼진 탭도 봐야 할 때 -All)
+# 모듈을 순서대로 돌려준다. -All이 없으면 없는 탭 · 꺼진 탭의 모듈은 뺀다 (끝내기 정리처럼 꺼진 탭도 봐야 할 때 -All).
+# -Parent · -Id를 빈 글로 주면 모두가 아니라 없음이다
 function Get-WtPart {
     param([string]$Parent, [string]$Id, [switch]$All)
-    $list = @($script:parts | Where-Object { (-not $Parent -or $_.Parent -ceq $Parent) -and (-not $Id -or $_.Id -ceq $Id) })
+    $byParent = $PSBoundParameters.ContainsKey('Parent'); $byId = $PSBoundParameters.ContainsKey('Id')
+    $list = @($script:parts | Where-Object { (-not $byParent -or $_.Parent -ceq $Parent) -and (-not $byId -or $_.Id -ceq $Id) })
     if (-not $All) { $list = @($list | Where-Object { Get-WtAddon -Id $_.Parent }) }
     $list | Sort-Object { $_.Parent }, { $_.Order }, { $_.Id }
 }
