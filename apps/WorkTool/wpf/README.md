@@ -13,7 +13,7 @@
 - 예전 데이터 가져오기: 처음 실행하면 예전 WorkTool의 `data` 폴더에서 메모 · 일정 · 근태를 읽어 와서 보여 준다
 - 탭: 홈(오늘 일정 · 바로 가기 · 작은 달력) · 일정 · 근태(출근 · 퇴근 · 직접 입력 · 초과근무) · 메모 · 문서 · 활성 작업 · 업무
 - 활성 작업: 실행 중인 앱 창과 Chrome·Edge·웨일 탭 제목을 프로그램별 표로 봅니다. 선택 닫기, 수동·자동 새로 고침을 지원합니다. 자세한 사용법은 아래 「활성 작업」에 있습니다.
-- 업무: 스크립트 폴더의 PowerShell 스크립트를 폼으로 실행합니다. param이 입력 칸이 되고, 자주 쓰는 값은 업무로 저장합니다. 자세한 사용법은 아래 「업무」에 있습니다.
+- 업무: 모듈을 골라 쓰는 탭입니다. 지금은 스크립트 모듈 하나이고, 스크립트 폴더의 PowerShell 스크립트를 폼으로 실행합니다. param이 입력 칸이 되고, 자주 쓰는 값은 업무로 저장합니다. 자세한 사용법은 아래 「업무」에 있습니다.
 - 문서: [폴더 추가]로 고른 폴더(공유 폴더도 됨)를 왼쪽 트리로, 오른쪽에 파일 목록(이름 · 종류 · 수정일 · 크기, 이름으로 거르기). 두 번 클릭 · Enter · [열기]는 원래 프로그램으로 열고, 폴더면 들어간다. 실행 파일(.exe · .ps1 · .bat …)은 한 번 묻는다. [폴더에서 보기] · [경로 복사] · [즐겨찾기]. 폴더 목록 · 즐겨찾기는 데이터 폴더의 `settings.json`에만 저장한다(저장소에 올라가지 않음). 마지막으로 본 폴더를 열 수 없으면 첫 폴더를 연다. 파일 내용은 읽거나 옮기지 않는다
 - 메모: Obsidian처럼 그린 글 위에서 바로 고친다(고치는 블록만 원문). 원문 · 읽기 보기(탭마다 기억), 열어 둔 메모 탭, 오른쪽에 나눠 두 칸, 오른쪽 목차, 찾기 칸 · 조건 칩 · 정렬 · 저장한 보기, 고정 · 보관 · 폴더, 빠른 이동(Ctrl+O), `[[` 메모 링크 자동 완성, 찾기 · 바꾸기, 자동 저장, 삭제 후 10초 동안 실행 취소. 제목을 비우면 저장 시각이 제목(제목 · 본문이 다 빈 메모는 닫힐 때 지움). 본문의 `#태그`는 `tags`에 모은다. 자세한 것은 아래 「메모」
 - 마크다운 보기: 문법 예시는 도움말 → 탭 → 메모. 자세한 것은 아래 「마크다운 보기」
@@ -177,9 +177,15 @@ WorkTool은 실행에 쓴 터미널과 분리됩니다. 터미널을 닫아도 �
 
 ## 업무
 
-스크립트 폴더의 PowerShell 스크립트를 폼으로 실행합니다. 업무 기능은 앱이 아니라 스크립트로 더하므로, 새 기능은 스크립트 파일 하나를 폴더에 넣으면 됩니다. 설계와 스크립트 약속은 [업무 탭 설계](../../../docs/plans/workflows-design.md), 화면은 [디자인 README의 업무](../design/README.md#업무-실제-화면)에 있습니다.
+왼쪽 카드의 모듈 줄에서 모듈을 고르면 그 아래에 모듈의 목록, 오른쪽에 모듈의 화면이 보입니다. 모듈이 하나뿐이면 모듈 줄을 두지 않습니다. 지금은 스크립트 모듈 하나입니다. 마지막으로 고른 모듈은 설정 `workflows.part`, 왼쪽 카드의 접힘은 `workflows.listCollapsed`에 남습니다. 화면은 [디자인 README의 업무](../design/README.md#업무)에 있습니다.
 
-1. 왼쪽 목록에는 처음부터 「내 스크립트」(데이터 폴더의 `scripts`, 기본 `문서\WorkTool\scripts`)가 있습니다. 그 폴더에 `.ps1`을 복사해 넣고 F5를 누르면 보입니다. 앱 옆에 `scripts` 폴더가 있으면(zip을 푼 경우, 원본으로 띄우면 저장소 `scripts/`) 「예제 스크립트」도 보입니다. 다른 폴더는 [폴더 추가]로 더합니다. 하위 폴더 3단계까지 `.ps1`을 찾고, 이름이 `_`로 시작하는 파일은 뺍니다. 기본 폴더도 [목록에서 빼기]로 뺄 수 있고, 뺀 것은 다시 생기지 않습니다.
+기능을 더할 때, 값을 넣고 한 번 돌리는 일은 스크립트 파일 하나로, 화면이나 저장할 자료가 필요한 일은 모듈 폴더 하나로 만듭니다. 모듈을 더하는 법은 아래 「탭(애드온) 더하기 · 빼기」의 「탭 안 모듈」에 있습니다.
+
+### 스크립트
+
+스크립트 폴더의 PowerShell 스크립트를 폼으로 실행합니다. 새 기능은 스크립트 파일 하나를 폴더에 넣으면 됩니다. 설계와 스크립트 약속은 [업무 탭 설계](../../../docs/plans/workflows-design.md)에 있습니다.
+
+1. 왼쪽 목록에는 처음부터 「내 스크립트」(데이터 폴더의 `scripts`, 기본 `문서\WorkTool\scripts`)가 있습니다. 그 폴더에 `.ps1`을 복사해 넣고 F5를 누르면 보입니다. 앱 옆에 `scripts` 폴더가 있으면(zip을 푼 경우, 원본으로 띄우면 저장소 `scripts/`) 「예제 스크립트」도 보입니다. 다른 폴더는 목록 머리의 `+`(폴더 추가)로 더합니다. 하위 폴더 3단계까지 `.ps1`을 찾고, 이름이 `_`로 시작하는 파일은 뺍니다. 기본 폴더도 [목록에서 빼기]로 뺄 수 있고, 뺀 것은 다시 생기지 않습니다.
 2. 왼쪽에서 스크립트를 고르면 param이 입력 칸이 됩니다. 칸 설명은 `.PARAMETER`, 없으면 param 줄 끝 주석입니다. 비운 칸은 넘기지 않아서 스크립트 기본값(설정 블록 값)을 씁니다.
 3. [실행]은 고른 실행 방식으로 돌립니다.
    - 앱 안에서: 창 없이 돌리고 출력을 아래 칸에 보여 줍니다. [취소]는 자식 프로세스까지 끝냅니다. 이때 스크립트의 마무리 처리(`finally`)는 돌지 않을 수 있습니다.
@@ -191,7 +197,7 @@ WorkTool은 실행에 쓴 터미널과 분리됩니다. 터미널을 닫아도 �
 - 앱을 끄면 앱 안 실행도 멈춥니다(창 없는 프로세스를 남기지 않음). 콘솔 창은 따로 도는 창이라 그대로 둡니다.
 - 실행 정책은 바꾸지 않습니다. 정책에 막히면 그 오류가 출력에 보이고 결과는 「실패」입니다. 스크립트는 실행하지 않고 구문만 읽어서 폼을 만듭니다.
 - 비밀 값(이름에 Password · Token 등이 들어간 param)과 폼에 넣을 수 없는 종류(`[string[]]` 등)는 칸이 생기지 않습니다. 그런 값이 필수이면 콘솔 창에서만 실행하고, 창에서 PowerShell이 직접 묻습니다.
-- F5: 스크립트 목록 새로 고침. 다른 탭에 다녀와도 고치던 칸 값은 그대로 둡니다.
+- F5: 스크립트 목록 새로 고침. 다른 탭 · 다른 모듈에 다녀와도 고치던 칸 값은 그대로 둡니다.
 - 오른쪽 설명은 일정 · 근태와 같은 보조 칸입니다. 머리의 접기 단추나 Ctrl+Shift+B로 접고 펴며(접으면 폭 28 레일), 창 폭이 1200 미만이면 레일로 시작하고 펼치면 가운데 위에 겹쳐 뜹니다.
 - 폼은 아래 출력 칸에 120을 남기고 다 들어가면 스크롤 없이 다 보입니다. 칸이 많으면 폼만 스크롤합니다.
 
@@ -301,7 +307,7 @@ wpf/
     Highlight.psm1        코드 색칠 (언어 하나 = 규칙 목록 하나)
     Markdown.psm1         마크다운 보기 (글 → 모델 → WPF 문서). 메모가 쓰고, 다른 탭도 그대로 쓸 수 있다
     Mermaid.psm1          Mermaid 다이어그램 (```mermaid 코드 블록을 직접 배치해서 그림)
-    Addons.psm1           탭 목록 (Register-WtAddon), 앱이 떠 있는 동안 도는 탭 작업(Tick) · 설정 행 등록
+    Addons.psm1           탭 목록 (Register-WtAddon) · 탭 안 모듈 목록 (Register-WtPart), 앱이 떠 있는 동안 도는 탭 작업(Tick) · 설정 행 등록
     Shortcuts.psm1        연 기록 · 홈 고정 (shortcuts.json schema 1)
     Pages.psm1            설정 · 도움말 화면
     Shell.psm1            창 틀 · 메뉴 · 트레이 · 단축키 · 화면 전환
@@ -313,7 +319,8 @@ wpf/
                           검사: Test-Memo.ps1(쓰기 · 탭 · 저장 실패) · Test-MemoEditor.ps1(편집기) · Test-MemoText.ps1(편집 명령) · Test-MemoQuick.ps1(빠른 메모 창)
     docs/                 문서: 폴더 트리 + 파일 목록, 원래 프로그램으로 열기 · 즐겨찾기 (Docs.psm1 · Test-Docs.ps1: 조회 취소 · 목록 가상화)
     active-tasks/         실행 창·탭 표, 선택 닫기, 수동/자동 새로 고침 (ActiveTasks.psm1 · Test-ActiveTasks.ps1: 전용 창 UIA 검사)
-    workflows/            업무: 스크립트를 폼으로 실행 · 기록 (Workflows.psm1 · Test-Workflows.ps1: 스크립트 읽기 · 실행 · 취소 · 화면, 저장소 scripts/의 약속 검사)
+    workflows/            업무: 모듈을 고르는 틀 (Workflows.psm1 · Test-Workflows.ps1: 가짜 모듈로 고르기 · 기억 · 키 나누기 · 저장 · 한 모듈 실패). 하위 폴더 하나 = 모듈 하나
+      scripts/            스크립트 모듈: 스크립트를 폼으로 실행 · 기록 (Scripts.psm1 · Test-Scripts.ps1: 스크립트 읽기 · 실행 · 취소 · 화면, 저장소 scripts/의 약속 검사)
   build/Build-Bundle.ps1  파일 하나로 묶기 → ../dist/WorkTool-WPF.ps1 (탭 폴더의 .psm1만 넣고 검사 파일은 넣지 않는다)
   build/start-worktool.cmd · start-launcher.ps1  개인 PC ZIP의 콘솔 없는 실행 보조 파일 (start-launcher.ps1은 start-dev.cmd도 씀)
   tests/Test-Core.ps1     전체 검사. 코어를 가짜 탭으로 검사하고, 모든 탭을 함께 불러 겹침을 본 뒤, 탭 폴더의 Test-*.ps1을 찾아서 돌린다
@@ -362,7 +369,24 @@ wpf/
     - `-WarmUp Full`: `-NewView`와 `-Refresh`까지 미리 부릅니다. `-Refresh`가 그 탭의 데이터 파일만 읽을 때 씁니다(일정 · 근태 · 메모).
     - `-WarmUp View`: `-NewView`만 미리 부릅니다. `-Refresh`가 폴더 조회 · 다른 창 읽기처럼 느리거나 앱 밖에 닿을 때 씁니다(문서 · 활성 작업 · 업무).
     - 주지 않으면 처음 누를 때 만듭니다. 미리 만들 때 `-NewView`는 화면 요소만 만들고, 조회 · 타이머 시작은 `-Refresh`나 화면이 보일 때로 미룹니다.
-  - 검사는 같은 폴더의 `Test-<이름>.ps1`에 둡니다. 맨 위에서 `tests/TestKit.ps1`을 점 소싱하고 `Import-WtTestCore` → 자기 모듈 불러오기 → `New-WtTestData`로 임시 데이터를 만듭니다. `tests/Test-Core.ps1`이 찾아서 돌리고, 묶음 파일에는 들어가지 않습니다.
+  - 검사는 같은 폴더의 `Test-<이름>.ps1`에 둡니다. 맨 위에서 `tests/TestKit.ps1`을 점 소싱하고 `Import-WtTestCore` → 자기 모듈 불러오기 → `New-WtTestData`로 임시 데이터를 만듭니다. `tests/Test-Core.ps1`이 찾아서 돌리고, 묶음 파일에는 들어가지 않습니다. 전용 창 · 프로세스를 띄우고 끝내는 검사는 `# 전체 검사 -NoDesktop 제외: 이유` 줄을 두면 `-NoDesktop`일 때 건너뜁니다.
+- **탭 안 모듈**: 탭 하나를 화면 여럿으로 나눌 때는 `addons/<탭>/<모듈>/` 폴더 하나에 모듈 · 검사 · 시험 자료를 두고 `Register-WtPart`로 등록합니다(지금은 업무 탭). 틀 · 다른 모듈 · 코어는 고치지 않습니다. 빼려면 그 폴더를 지웁니다.
+
+  ```powershell
+  Register-WtPart -Parent 'workflows' -Id 'scripts' -Title '스크립트' -Icon 0xE756 -Order 50 `
+      -NewList { New-WtFlowsList } -NewView { New-WtFlowsView } -Refresh { Update-WtFlowsView } `
+      -KeyPrefix 'flow:', 'script:' -OnOpen { param($OpenArgs) Open-WtFlowArgs $OpenArgs } `
+      -ShortcutExists { param($Key) Test-WtFlowShortcut $Key } `
+      -PageKey { param($Key, $Modifiers) Invoke-WtFlowKey $Key $Modifiers } -OnExit { Stop-WtFlows } `
+      -Help '도움말 줄' -Shortcuts (, @('F5', '스크립트 목록 새로 고침'))
+  ```
+  - `-NewList`는 왼쪽 카드의 목록 요소, `-NewView`는 오른쪽 화면 요소를 돌려줍니다. 처음 고를 때 이 순서로 한 번씩 부르고 그 뒤로는 만든 것을 다시 씁니다. 조회 · 타이머는 `-Refresh`(탭에 들어올 때 · 모듈을 고를 때)로 미룹니다. 목록 맨 위 줄은 `New-WtPartListHead '이름' $단추 '개수'`가 돌려준 `Root`입니다.
+  - 홈 바로 가기는 탭 Id와 항목 키만 남깁니다. 모듈은 자기 항목 키를 `앞글:`로 시작하게 짓고 `-KeyPrefix`로 알립니다. 틀이 앞 글로 모듈을 찾아 고른 뒤 `-OnOpen`을 부르고, `-ShortcutExists`도 그 모듈에 묻습니다. 다른 모듈과 겹치는 앞 글은 등록할 때 거부합니다. `Add-WtUse` · `Set-WtHomePin`의 `-Page`는 탭 Id입니다.
+  - `-PageKey`는 그 모듈이 골라져 있을 때 누른 키를 받습니다(포커스가 왼쪽 메뉴에 있어도). 처리했으면 `$true`입니다. 한글 조합 중인 키는 오지 않습니다.
+  - `-SavePending`은 다른 모듈로 옮길 때도 부릅니다. 이때는 실패해도 묻지 않고 옮깁니다(화면과 고친 내용이 남음). 탭을 떠날 때 · 끝낼 때는 셸이 묻습니다. `-ConfirmExit`는 그 모듈을 골라 보인 다음 묻습니다.
+  - 한 모듈이 실패해도(만들기 · 갱신 · 키 · 저장 · 끝내기) 알리기만 하고 다른 모듈은 그대로 돕니다. 만들지 못한 모듈은 그 자리에 이유와 [다시 시도]를 보입니다.
+  - 앱은 `addons` 아래를 전체 경로 순서로 불러서 모듈이 탭보다 먼저 불릴 수도, 나중에 불릴 수도 있습니다. 어느 쪽이든 등록됩니다. 없는 탭 · 꺼진 탭의 모듈은 보이지 않습니다.
+  - 등록 항목 전체는 `core/Addons.psm1`의 `Register-WtPart` 주석에 있습니다.
 - **빼기**: 그 폴더를 지웁니다. 그 탭의 도움말 · 단축키 · 검사도 같이 빠지고, 다른 탭과 데이터는 그대로입니다. 잠깐 숨기기만 하려면 설정 → 탭에서 끕니다.
 - 기능 파일을 추가·수정·삭제한 뒤에는 앱을 다시 실행합니다. 실행 중인 모듈을 갈아 끼우는 핫리로드는 지원 범위가 아닙니다. 같은 프로세스에서 다시 시작해도 데이터 캐시는 새로 읽습니다.
 - `Get-WtAddon -Id <id>`도 꺼진 탭은 제외합니다. 설정·관리 용도로 꺼진 탭까지 찾을 때는 `Get-WtAddon -All -Id <id>`를 씁니다. 숨겼다가 다시 켠 화면은 재사용합니다.
@@ -382,7 +406,7 @@ wpf/
   - `Write-WtStore`는 쓰기 실패로 예외를 올리지 않습니다. 넣은 내용은 저장 통로가 파일에 쓰일 때까지 가지고 있고, 실패하면 다시 시도하거나 사용자가 버리기를 고를 때까지 둡니다. 바로 실패 · 쓰기 시작 실패 · 늦은 실패가 모두 같은 길(`Set-WtDataWriteFailed`)로 남습니다. 탭은 저장한 내용대로 상태를 바꾸고, 따로 다시 저장하지 않습니다.
   - 저장 표시는 시간으로 정하지 않고 `Get-WtDataWriteStatus (Get-WtStorePath $name)`의 `State`(saved · writing · failed)로 정합니다. 바뀌면 `Register-WtDataWriteHandler { param($path, $state) ... }`가 불립니다. 쓰지 못한 내용을 다시 쓰려면 `Resume-WtDataWrites $path`(메모 탭의 Ctrl+S 참고). 끝낼 때 묻는 것은 셸이 합니다.
 - 이벤트 처리기 안에서는 `$script:` 변수와 보낸 요소(`$s`)의 `Tag`만 씁니다. 처리기는 나중에 불리므로, 만든 함수의 지역 변수는 보이지 않습니다.
-- 보조 칸은 `New-WtSidePanel -Content <UIElement> -Side Right|Left -Key <탭별 설정 키> -Title <제목> [-Width 220|280|288]`으로 만듭니다. 보조 내용만 감싼 Grid를 돌려주며, 부모 Grid의 Auto 열에 넣습니다. Side 기본은 Right, Width 기본은 288입니다. 폭은 [디자인 3판 6절](../design/README.md)의 해당 쓰임새 값으로 고릅니다.
+- 보조 칸은 `New-WtSidePanel -Content <UIElement> -Side Right|Left -Key <탭별 설정 키> -Title <제목> [-Width 220|240|280|288]`으로 만듭니다. 보조 내용만 감싼 Grid를 돌려주며, 부모 Grid의 Auto 열에 넣습니다. Side 기본은 Right, Width 기본은 288입니다. 폭은 [디자인 3판 6절](../design/README.md)의 해당 쓰임새 값으로 고릅니다.
   - Key는 탭마다 다른 접힘 상태 저장 키입니다. 예: `'files.details.collapsed'`. 접기·다시 열기 단추와 좁은 창의 겹침 배치는 코어가 맡습니다.
   - 현재 화면에서 첫 보조 칸이 `Ctrl+Shift+B`에 참여합니다. 왼쪽 목록을 대상으로 삼으면 `-Side Left`로 만듭니다. 따로 접는 목차처럼 순환에서 뺄 칸은 `-Independent`를 줍니다.
 - 화면 안 칸의 키 소유권을 표시하려면 `Register-WtKeyOwner $칸 'Ctrl+B'`를 부릅니다. 그 칸(또는 그 안)에 포커스가 있는지 `Test-WtKeyOwned`로 확인합니다. 셸은 Ctrl+B를 가로채지 않습니다. `Ctrl+Shift+B`는 등록해도 넘기지 않습니다. 메모 편집 칸은 Ctrl+B를 굵게로 씁니다.
@@ -397,7 +421,7 @@ wpf/
   - 끝낼 때(`Register-WtAddon -OnExit { ... }`)는 남은 작업을 `Stop-WtWork $w`로 버리고 기다리지 않습니다. 버린 작업의 `-OnDone`은 불리지 않습니다. 탭이 자기 상태(진행 중 표시 등)를 함께 정리하려고 직접 부르는 것이고, 남은 것은 셸이 버립니다. 실행 공간의 Stop · Close · Dispose와 시간을 정하지 않은 기다림은 응답 없는 작업이 끝나기를 기다려 앱을 멈추게 하므로 쓰지 않습니다. 셸은 탭의 `-OnExit` 뒤에 남은 작업을 모두 버립니다(`Stop-WtAllWork`).
   - PowerShell은 프로세스가 끝날 때 열린 실행 공간을 모두 닫으며 그 안의 작업이 끝나기를 기다립니다. 응답 없는 OS 요청은 돌아오지 않으므로, 진입 스크립트(`Start-WorkTool.ps1`, 묶음 파일 `WorkTool-WPF.ps1`)는 앱을 끝낸 뒤 `Exit-WtOwnProcess`로 앱 전용 프로세스를 끝냅니다. 단일 파일 실행도 콘솔 없는 별도 프로세스로 넘기며, 내부 `-AppProcess` 표식으로 다시 넘기지 않게 합니다. 개인 PC 실행 보조도 같은 표식을 전달합니다. 사용자가 열어 둔 터미널은 종료하지 않습니다. `tests/Test-Core.ps1` · `tests/Test-Launcher.ps1`이 앱 전용 프로세스의 종료와 실행 보조의 분리를 검사합니다.
   - 탭 검사에서 응답 없는 공유 폴더는 `tests/TestKit.ps1`의 `New-WtTestGate` · `$wtTestHang`으로 흉내 냅니다. 외부 프로그램 · 관리자 권한 · 실제 서버 없이, 문을 열 때까지 돌아오지 않는 작업을 만듭니다. `$gate = New-WtTestGate`로 문을 만들고, 탭의 화면 밖 코드(`$script:worker` 같은 바꿔 끼울 수 있는 스크립트 블록)를 `$wtTestHang`으로 바꾼 뒤 `$gate.Entered.WaitOne()`으로 작업이 들어왔는지 봅니다. 끝나면 `Remove-WtTestGate $gate`로 문을 열고 남은 작업을 치웁니다. 예: `addons/docs/Test-Docs.ps1`.
-    - 바꿔 끼우는 곳은 OS에 닿는 한 곳만으로 좁힙니다. 그 앞에 기다림만 끼우고 실제 코드는 그대로 돌려서, 상태 바꾸기 · 소유권 처리까지 검사에 들어가게 합니다. 예: 저장은 `Write-WtDataFile` 앞(`tests/Test-Reliability.ps1`), 셸 열기는 `Get-WtPathAttributes` · `Invoke-WtShellStart`(`tests/Test-Core.ps1`), 업무 실행은 `Start-WtFlowChild` 앞(`addons/workflows/Test-Workflows.ps1`).
+    - 바꿔 끼우는 곳은 OS에 닿는 한 곳만으로 좁힙니다. 그 앞에 기다림만 끼우고 실제 코드는 그대로 돌려서, 상태 바꾸기 · 소유권 처리까지 검사에 들어가게 합니다. 예: 저장은 `Write-WtDataFile` 앞(`tests/Test-Reliability.ps1`), 셸 열기는 `Get-WtPathAttributes` · `Invoke-WtShellStart`(`tests/Test-Core.ps1`), 업무 실행은 `Start-WtFlowChild` 앞(`addons/workflows/scripts/Test-Scripts.ps1`).
 
 ## 마크다운 보기
 

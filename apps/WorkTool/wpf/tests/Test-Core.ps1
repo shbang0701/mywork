@@ -906,6 +906,45 @@ if (`$Mode -eq 'own') { Exit-WtOwnProcess -ScriptPath `$PSCommandPath -ExitCode 
     Register-WtAddon -Id 'test-a' -Title '가2' -Order 10 -NewView { }
     Assert-Wt '같은 ID로 다시 등록하면 바꾼다' (@(Get-WtAddon -All | Where-Object Id -eq 'test-a').Count -eq 1 -and (Get-WtAddon -Id 'test-a').Title -eq '가2')
 
+    # ---- 탭 안 모듈 (가짜 탭 · 가짜 모듈) ----
+    # 앱은 전체 경로 순서로 불러서 모듈이 탭보다 먼저 불릴 수 있다
+    Register-WtPart -Parent 'test-parts' -Id 'late' -Title '뒤' -Icon 0xE8A5 -Order 20 -NewList { } -NewView { } -KeyPrefix 'late:' -Help '뒤 모듈 설명' -Shortcuts @('F6', '뒤 모듈 일')
+    $partsEarly = @(Get-WtPart -Parent 'test-parts').Count
+    $partsEarlyAll = @(Get-WtPart -Parent 'test-parts' -All).Count
+    Register-WtAddon -Id 'test-parts' -Title '모듈 탭' -Order 30 -NewView { } -Help '탭 설명' -Shortcuts @(, @('F1', '탭 일'))
+    Assert-Wt '모듈 등록: 탭보다 먼저 등록해도 탭이 생기면 보인다 (그 전에는 -All에서만)' ($partsEarly -eq 0 -and $partsEarlyAll -eq 1 -and (Get-WtPart -Parent 'test-parts').Id -ceq 'late') "$partsEarly/$partsEarlyAll"
+    $oneHelp = @(Get-WtAddonHelp (Get-WtAddon -Id 'test-parts')) -join '|'
+    $oneKeys = @(Get-WtAddonShortcuts (Get-WtAddon -Id 'test-parts') | ForEach-Object { $_ -join '=' }) -join '|'
+    Register-WtPart -Parent 'test-parts' -Id 'early' -Title '앞' -Order 10 -NewList { } -NewView { } -KeyPrefix 'a:', 'b:' -Shortcuts @(@('F7', '앞 모듈 일'), @('F8', '주제 있는 일', '앞 주제'))
+    Register-WtPart -Parent 'test-none' -Id 'lost' -Title '탭 없음' -NewList { } -NewView { }
+    Assert-Wt '모듈 등록: Order 순서로, 없는 탭의 모듈은 어디에도 보이지 않는다' (
+        (@(Get-WtPart -Parent 'test-parts').Id -join ',') -ceq 'early,late' -and @(Get-WtPart -Parent 'test-none').Count -eq 0 -and 'lost' -notin @(Get-WtPart).Id -and 'lost' -in @(Get-WtPart -All).Id -and
+        (Get-WtPart -Parent 'test-parts' -Id 'late').Icon -eq 0xE8A5 -and $null -eq (Get-WtPart -Parent 'test-parts' -Id 'lost'))
+    Register-WtPart -Parent 'test-parts' -Id 'late' -Title '뒤2' -Order 20 -NewList { } -NewView { } -KeyPrefix 'late:' -Help '뒤 모듈 설명' -Shortcuts @('F6', '뒤 모듈 일')
+    Register-WtPart -Parent 'test-none' -Id 'late' -Title '다른 탭의 같은 Id' -NewList { } -NewView { } -KeyPrefix 'late:'
+    Assert-Wt '모듈 등록: 같은 탭의 같은 Id는 바꾸고, 다른 탭의 같은 Id · 키 앞 글은 따로다' (
+        @(Get-WtPart -Parent 'test-parts' -All).Count -eq 2 -and (Get-WtPart -Parent 'test-parts' -Id 'late').Title -ceq '뒤2' -and (Get-WtPart -Parent 'test-none' -Id 'late' -All).Title -ceq '다른 탭의 같은 Id')
+    $partsBad = @(foreach ($bad in @(
+                @{ Id = 'bad'; KeyPrefix = 'b:' }, @{ Id = 'bad'; KeyPrefix = 'nocolon' }, @{ Id = 'Bad' }, @{ Id = 'bad'; Shortcuts = @(, @('F1')) }, @{ Id = 'bad'; ConfirmExit = @{ Pending = { } } })) {
+            try { Register-WtPart -Parent 'test-parts' -Title '나쁨' -NewList { } -NewView { } @bad; 'ok' } catch { $_.Exception.Message }
+        })
+    Assert-Wt '모듈 등록: 다른 모듈이 쓰는 키 앞 글 · 모양이 틀린 값은 거부하고 등록하지 않는다' (
+        $partsBad.Count -eq 5 -and $partsBad[0] -ceq "모듈 'test-parts/bad'의 키 앞 글 'b:'은(는) 모듈 'early'이(가) 이미 씁니다." -and
+        $partsBad[3] -like "모듈 'test-parts/bad'의 단축키는*" -and $partsBad[4] -ceq "모듈 'test-parts/bad'의 ConfirmExit에는 Confirm(함수)가 필요합니다." -and
+        $partsBad -cnotcontains 'ok' -and @(Get-WtPart -Parent 'test-parts' -All).Count -eq 2) ($partsBad -join ' / ')
+    $twoHelp = @(Get-WtAddonHelp (Get-WtAddon -Id 'test-parts')) -join '|'
+    $twoKeys = @(Get-WtAddonShortcuts (Get-WtAddon -Id 'test-parts') | ForEach-Object { $_ -join '=' }) -join '|'
+    Assert-Wt '모듈 도움말: 탭 것 뒤에 모듈 것을 잇고, 모듈이 둘 이상이면 주제 없는 단축키에 모듈 이름을 붙인다' (
+        $oneHelp -ceq '탭 설명|뒤 모듈 설명' -and $oneKeys -ceq 'F1=탭 일|F6=뒤 모듈 일' -and $twoHelp -ceq '탭 설명|뒤 모듈 설명' -and
+        $twoKeys -ceq 'F1=탭 일|F7=앞 모듈 일=앞|F8=주제 있는 일=앞 주제|F6=뒤 모듈 일=뒤2') "$oneHelp / $oneKeys / $twoHelp / $twoKeys"
+    Set-WtSetting 'addons.disabled' @('test-parts')
+    Assert-Wt '모듈 등록: 꺼진 탭의 모듈은 빠지고, -All에서만 나온다' (@(Get-WtPart -Parent 'test-parts').Count -eq 0 -and (@(Get-WtPart -Parent 'test-parts' -All).Id -join ',') -ceq 'early,late')
+    Set-WtSetting 'addons.disabled' @()
+    & (Get-Module Addons) {
+        for ($i = $script:addons.Count - 1; $i -ge 0; $i--) { if ($script:addons[$i].Id -ceq 'test-parts') { $script:addons.RemoveAt($i) } }
+        $script:parts.Clear()
+    }
+
     # ---- 연결 등록 목록 Related (가짜 탭, 일정 2단계 설계 13.4) ----
     $relatedSpec = @{ Name = '가짜 항목'; Find = { param($Keys) }; Pick = { param($Exclude) }; New = { param($Seed) 'k1' }; Window = { param($Key) } }
     Register-WtAddon -Id 'test-related' -Title '가짜 연결' -Icon 0xE8A5 -NewView { } -Related $relatedSpec
@@ -2351,9 +2390,16 @@ pie
     $addonFiles = @(Get-ChildItem (Join-Path $root 'addons') -Filter '*.psm1' -Recurse | Sort-Object FullName)
     $addonModules = @(foreach ($f in $addonFiles) { Import-Module $f.FullName -Force -DisableNameChecking -PassThru })
     $ids = @(Get-WtAddon -All | ForEach-Object Id)
-    # 탭 폴더 하나에 모듈이 여럿일 수 있다(예: memo의 Memo.psm1 · MemoEditor.psm1 · MemoText.psm1). 등록은 폴더마다 하나
-    $addonDirs = @($addonFiles | ForEach-Object { $_.Directory.FullName } | Sort-Object -Unique)
-    Assert-Wt '탭 모아 보기: 탭 폴더마다 ID 하나씩 등록한다 (겹치는 ID 없음)' ($ids.Count -eq $addonDirs.Count) "(탭 폴더 $($addonDirs.Count)개 · 등록 $($ids -join ', '))"
+    # 탭 폴더(addons 바로 아래) 하나에 파일이 여럿일 수 있다(예: memo의 Memo.psm1 · MemoEditor.psm1 · MemoText.psm1). 등록은 폴더마다 하나
+    $addonsRoot = Join-Path $root 'addons'
+    $addonDirs = @($addonFiles | ForEach-Object { [System.IO.Path]::GetRelativePath($addonsRoot, $_.DirectoryName) } | Sort-Object -Unique)
+    $tabDirs = @($addonDirs | ForEach-Object { @($_ -split '[\\/]')[0] } | Sort-Object -Unique)
+    Assert-Wt '탭 모아 보기: 탭 폴더마다 ID 하나씩 등록한다 (겹치는 ID 없음)' ($ids.Count -eq $tabDirs.Count) "(탭 폴더 $($tabDirs.Count)개 · 등록 $($ids -join ', '))"
+    # 탭 안 모듈(탭 폴더의 하위 폴더): 붙을 탭이 있고, 하위 폴더 하나에 많아야 하나다(자료만 있는 폴더는 등록하지 않아도 된다)
+    $partList = @(Get-WtPart -All)
+    $partDirs = @($addonDirs | Where-Object { $_ -match '[\\/]' })
+    $lostParts = @($partList | Where-Object { $_.Parent -notin $ids } | ForEach-Object { "$($_.Parent)/$($_.Id)" })
+    Assert-Wt '탭 모아 보기: 모듈은 있는 탭에 붙고, 하위 폴더 하나에 많아야 하나다' (-not $lostParts.Count -and $partList.Count -le $partDirs.Count) "(붙을 탭 없음 $($lostParts -join ', ') · 모듈 $($partList.Count)개 · 하위 폴더 $($partDirs -join ', '))"
     $owners = @{}
     $dupes = foreach ($m in @(Get-Module | Where-Object { $_.Path -and $_.Path.StartsWith($root, [StringComparison]::OrdinalIgnoreCase) })) {
         foreach ($fn in $m.ExportedFunctions.Keys) {
@@ -2388,7 +2434,7 @@ pie
     Assert-Wt '탭 모아 보기: 글을 코드로 바꿔 실행하지 않는다 ([scriptblock]::Create · Invoke-Expression)' (-not $dynamic.Count) ($dynamic -join ', ')
     if ($wpf) {
         $texts = @(Get-WtTestTexts (New-WtHelpPage))
-        $missing = @(foreach ($a in @(Get-WtAddon)) { foreach ($line in @($a.Help)) { if ($texts -notcontains $line) { "$($a.Id): $line" } } })
+        $missing = @(foreach ($a in @(Get-WtAddon)) { foreach ($line in @(Get-WtAddonHelp $a)) { if ($texts -notcontains $line) { "$($a.Id): $line" } } })
         $broken = @($texts | Where-Object { $_ -like '* 도움말을 만들지 못했습니다*' })
         Assert-Wt '탭 모아 보기: 도움말이 모든 탭의 설명을 싣고, 탭 카드도 오류 없이 만든다' (-not $missing.Count -and -not $broken.Count) (($missing + $broken) -join '; ')
     }
@@ -2400,7 +2446,8 @@ pie
 if ($script:failed) { Write-Host "실패 $script:failed 건" -ForegroundColor Red; exit 1 }
 # 탭 폴더의 검사를 모두 찾아서 돌린다. 하나라도 틀리면 그 자리에서 멈춘다
 foreach ($t in (Get-ChildItem (Join-Path $root 'addons') -Filter 'Test-*.ps1' -Recurse | Sort-Object FullName)) {
-    if ($NoDesktop -and $t.Directory.Name -in @('active-tasks', 'workflows')) {
+    # 전용 창 · 프로세스를 띄우고 끝내는 검사는 그 파일이 표시해 둔다
+    if ($NoDesktop -and (Select-String -LiteralPath $t.FullName -Pattern '^# 전체 검사 -NoDesktop 제외' -Quiet)) {
         Write-Host "SKIP $($t.Name) (전용 창 · 프로세스 종료 포함, -NoDesktop)"; continue
     }
     & $t.FullName
@@ -2410,5 +2457,5 @@ foreach ($t in (Get-ChildItem (Join-Path $root 'addons') -Filter 'Test-*.ps1' -R
 & (Join-Path $PSScriptRoot 'Test-Instance.ps1')
 if (-not $NoDesktop) { & (Join-Path $PSScriptRoot 'Test-Launcher.ps1') -NoDesktop:($env:WORKTOOL_TEST_HIDDEN -eq '1') }
 else { Write-Host 'SKIP 실행 파일 GUI 검사 (-NoDesktop)' }
-if ($NoDesktop) { Write-Host '제외: WPF 화면 · 입력, 활성 작업 · 업무 탭, 앱 강제 종료 · GUI 실행 파일' }
+if ($NoDesktop) { Write-Host '제외: WPF 화면 · 입력, 전용 창 · 프로세스를 쓰는 탭 검사, 앱 강제 종료 · GUI 실행 파일' }
 Write-Host '모두 통과' -ForegroundColor Green

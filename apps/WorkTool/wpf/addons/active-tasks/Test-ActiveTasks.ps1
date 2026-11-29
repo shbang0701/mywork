@@ -8,6 +8,7 @@
     pwsh -NoProfile -STA -File apps/WorkTool/wpf/addons/active-tasks/Test-ActiveTasks.ps1
 #>
 #Requires -Version 7.0
+# 전체 검사 -NoDesktop 제외: 전용 시험 창을 띄우고 닫는다
 [CmdletBinding()]
 param([string]$PreviewPath, [string[]]$BrowserPath = @())
 

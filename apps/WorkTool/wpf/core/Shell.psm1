@@ -66,7 +66,7 @@ function Get-WtPageView([string]$Id) {
         # 등록 객체도 비교하므로 같은 ID의 탭을 다시 등록한 경우까지 반영한다.
         $registrations = @(foreach ($a in @(Get-WtAddon -All)) {
             [ordered]@{ Identity = [Runtime.CompilerServices.RuntimeHelpers]::GetHashCode($a); Id = $a.Id; Title = $a.Title
-                Description = $a.Description; Required = $a.Required; Order = $a.Order; Help = $a.Help; Shortcuts = $a.Shortcuts }
+                Description = $a.Description; Required = $a.Required; Order = $a.Order; Help = @(Get-WtAddonHelp $a); Shortcuts = @(Get-WtAddonShortcuts $a) }
         })
         $settings = @(foreach ($name in 'theme.color','ui.opacity','ui.fontScale','window.closeToTray','addons.disabled','legacy.path') {
             [ordered]@{ Key = $name; Value = (Get-WtSetting $name) }
@@ -448,7 +448,7 @@ function Start-WtNavBadgeTimer {
 }
 
 # ---- 보조 칸 공용 틀 --------------------------------------------------------------------------
-# Content는 보조 내용만. 반환 Grid는 부모의 Auto 열에 둔다. Key는 탭별 설정 키이며 Width는 2판에 있는 폭만 받는다.
+# Content는 보조 내용만. 반환 Grid는 부모의 Auto 열에 둔다. Key는 탭별 설정 키이며 Width는 디자인 6절에 있는 폭만 받는다.
 # 여러 보조 칸이면 첫 번째만 창 단축키가 맡는다. 따로 접는 칸은 -Independent로 만든다.
 function New-WtSidePanel {
     param(
@@ -456,7 +456,7 @@ function New-WtSidePanel {
         [ValidateSet('Right','Left')][string]$Side = 'Right',
         [Parameter(Mandatory)][ValidateNotNullOrEmpty()][string]$Key,
         [Parameter(Mandatory)][string]$Title,
-        [ValidateSet(220,280,288)][int]$Width = 288,
+        [ValidateSet(220,240,280,288)][int]$Width = 288,
         [switch]$Independent
     )
     Register-WtSettingDefault $Key $false
