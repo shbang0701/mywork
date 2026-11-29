@@ -8,17 +8,17 @@
     실행은 이 검사가 임시 폴더에 만든 가짜 스크립트만 한다. 콘솔 창은 띄우지 않는다(실행 정보만 검사).
 
 .EXAMPLE
-    pwsh -NoProfile -STA -File apps/WorkTool/wpf/addons/workflows/Test-Workflows.ps1
+    pwsh -NoProfile -STA -File apps/WorkTool/wpf/addons/workflows/scripts/Test-Scripts.ps1
 #>
 #Requires -Version 7.0
 [CmdletBinding()]
 param()
 
 $ErrorActionPreference = 'Stop'
-. (Join-Path (Split-Path (Split-Path $PSScriptRoot -Parent) -Parent) 'tests/TestKit.ps1')
+. (Join-Path (Split-Path (Split-Path (Split-Path $PSScriptRoot -Parent) -Parent) -Parent) 'tests/TestKit.ps1')
 Import-WtTestCore
-Import-Module (Join-Path $PSScriptRoot 'Workflows.psm1') -Force -DisableNameChecking
-$mod = Get-Module Workflows
+Import-Module (Join-Path $PSScriptRoot 'Scripts.psm1') -Force -DisableNameChecking
+$mod = Get-Module Scripts
 $test = New-WtTestData 'workflows'
 $running = [System.Collections.Generic.List[object]]::new()
 
@@ -301,8 +301,8 @@ try {
 }
 '@, [System.Text.UTF8Encoding]::new($false))
     $start = [System.Diagnostics.ProcessStartInfo]::new((Join-Path $PSHOME 'pwsh.exe'))
-    $kit = Join-Path (Split-Path (Split-Path $PSScriptRoot -Parent) -Parent) 'tests/TestKit.ps1'
-    foreach ($a in '-NoLogo', '-NoProfile', '-NonInteractive', '-File', $probe, '-Kit', $kit, '-Module', (Join-Path $PSScriptRoot 'Workflows.psm1'), '-Script', $leaveChild, '-Out', $probeOut) { $start.ArgumentList.Add($a) }
+    $kit = Join-Path (Split-Path (Split-Path (Split-Path $PSScriptRoot -Parent) -Parent) -Parent) 'tests/TestKit.ps1'
+    foreach ($a in '-NoLogo', '-NoProfile', '-NonInteractive', '-File', $probe, '-Kit', $kit, '-Module', (Join-Path $PSScriptRoot 'Scripts.psm1'), '-Script', $leaveChild, '-Out', $probeOut) { $start.ArgumentList.Add($a) }
     $start.UseShellExecute = $false
     $start.CreateNoWindow = $true
     $probeProcess = [System.Diagnostics.Process]::Start($start)
@@ -358,7 +358,7 @@ try {
     Assert-WtTest '업무: 금지 동작 검사는 줄인 이름 · 별칭 · 위치 인수까지 잡고, 허용한 것(ping · TCP · -AssemblyName)은 넘긴다' (-not @($missed).Count -and -not $wrong.Count) "(놓침: $(@($missed) -join ', ') · 잘못 잡음: $($wrong -join ', '))"
 
     # ---- 저장소 scripts/가 약속을 지키는지 ----
-    $repoScripts = Join-Path (Split-Path (Split-Path (Split-Path (Split-Path (Split-Path $PSScriptRoot -Parent) -Parent) -Parent) -Parent) -Parent) 'scripts'
+    $repoScripts = Join-Path (Split-Path (Split-Path (Split-Path (Split-Path (Split-Path (Split-Path $PSScriptRoot -Parent) -Parent) -Parent) -Parent) -Parent) -Parent) 'scripts'
     if (Test-Path -LiteralPath $repoScripts -PathType Container) {
         $files = @(Get-ChildItem -LiteralPath $repoScripts -Filter '*.ps1' -File -Recurse | Where-Object Extension -eq '.ps1')
         $bad = @(foreach ($f in $files) {
