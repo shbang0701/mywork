@@ -87,6 +87,8 @@ function Invoke-WtPlanOn([string]$Name, [object[]]$Arguments = @()) {
 function New-WtPlanDocument([hashtable]$On) {
     $root = [System.Windows.Controls.Grid]::new()
     $scroll = [System.Windows.Controls.ScrollViewer]::new()
+    # 스타일을 직접 건다. 탭을 떠나 화면에서 빠지면 창의 스타일이 풀리고, 그러면 틀이 새로 만들어져 보던 자리를 잃는다
+    $scroll.Style = (Get-WtStyleDictionary)[[System.Windows.Controls.ScrollViewer]]
     $scroll.Focusable = $false; $scroll.VerticalScrollBarVisibility = 'Auto'; $scroll.HorizontalScrollBarVisibility = 'Disabled'
     $paper = [System.Windows.Controls.Grid]::new(); Set-WtStyle $paper 'Plan.Paper'
     $flow = [System.Windows.Controls.StackPanel]::new(); Set-WtStyle $flow 'Plan.Flow'

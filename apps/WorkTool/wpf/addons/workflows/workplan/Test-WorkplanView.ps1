@@ -872,6 +872,22 @@ try {
             $buttons = & $mod { @($script:ui.AddStep, $script:ui.Docx, $script:ui.More | Where-Object { $p = $_.TranslatePoint([System.Windows.Point]::new($_.ActualWidth, 0), $script:ui.Card); $p.X -gt $script:ui.Card.ActualWidth }).Count }
             "$($doc.Scroll.ScrollableWidth -eq 0 -and $doc.Flow.ActualWidth -le $doc.Scroll.ViewportWidth)|$cut|$buttons|$([Math]::Round($side.ActualWidth))"
         }) -join ' '
+    # 다른 탭에 다녀와도 보던 자리가 그대로다. 실제 앱처럼 스타일은 화면 바깥(창)에만 있고, 화면이 떨어졌다 붙는다
+    $view = Open-WtTestView
+    $doc = Get-WtTestDoc
+    $slot = [System.Windows.Controls.ContentControl]::new(); $slot.Focusable = $false
+    $frame = [System.Windows.Controls.Border]::new(); $frame.Child = $slot
+    foreach ($d in @($view.Resources.MergedDictionaries)) { [void]$view.Resources.MergedDictionaries.Remove($d); $frame.Resources.MergedDictionaries.Add($d) }
+    $hosts[-1].Source.RootVisual = $frame; $hosts[-1].Root = $frame
+    $slot.Content = $view; Sync-WtTestView
+    $doc.Scroll.ScrollToVerticalOffset(240); Sync-WtTestView
+    $kept = @(foreach ($n in 1, 2) {
+            [void](Open-WtTestCell 'deadline'); Close-WtTestCell; $doc.Scroll.ScrollToVerticalOffset(240); Sync-WtTestView
+            $slot.Content = [System.Windows.Controls.TextBlock]::new(); Sync-WtTestView
+            [void](& (Get-WtAddon -Id 'workflows').Refresh $view); $slot.Content = $view; Sync-WtTestView
+            $doc.Scroll.VerticalOffset
+        }) -join ','
+    Assert-WtTest 'WPF 작업계획서: 다른 탭에 다녀와도 문서의 보던 자리가 그대로다' ($kept -ceq '240,240') $kept
     # 좁은 창에서 겹쳐 열기: 카드가 레일 폭으로 잘리지 않고 문서 위에서 눌리며, 확인 줄을 누르면 접히고 접힘 설정은 그대로다
     & $shell { $script:window = [pscustomobject]@{ ActualWidth = 1024; Width = 1024 } }
     Set-WtSetting 'ui.fontScale' 'm'

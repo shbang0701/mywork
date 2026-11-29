@@ -11,7 +11,7 @@ $script:ko = [System.Globalization.CultureInfo]::GetCultureInfo('ko-KR')
 
 function New-WtPlanSide([hashtable]$On) {
     $checks = [System.Windows.Controls.StackPanel]::new(); Set-WtStyle $checks 'Plan.Checks'
-    $scroll = [System.Windows.Controls.ScrollViewer]::new(); $scroll.Focusable = $false; $scroll.VerticalScrollBarVisibility = 'Auto'; $scroll.HorizontalScrollBarVisibility = 'Disabled'
+    $scroll = [System.Windows.Controls.ScrollViewer]::new(); $scroll.Style = (Get-WtStyleDictionary)[[System.Windows.Controls.ScrollViewer]]; $scroll.Focusable = $false; $scroll.VerticalScrollBarVisibility = 'Auto'; $scroll.HorizontalScrollBarVisibility = 'Disabled'
     $scroll.Content = $checks
     $list = [System.Windows.Controls.ListBox]::new(); Set-WtStyle $list 'Plan.Outline'
     [System.Windows.Automation.AutomationProperties]::SetName($list, '단계 목차')
