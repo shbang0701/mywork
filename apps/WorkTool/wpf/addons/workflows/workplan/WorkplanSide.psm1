@@ -30,7 +30,7 @@ function New-WtPlanSide([hashtable]$On) {
     $row = New-WtStack Horizontal
     $tabs.Child = $row
     $script:side = @{ Root = $root; Checks = $checks; Scroll = $scroll; List = $list; Outline = $outline; Line = $line; Tabs = @{}; Counts = @{}; On = $(if ($On) { $On } else { @{} })
-        Sign = ''; More = [System.Collections.Generic.HashSet[string]]::new(); Rows = [System.Collections.Generic.List[object]]::new(); Plan = $null; Numbers = $null; ReadOnly = $false; Items = @(); Press = $null; Drag = $null; Filling = $false }
+        Sign = ''; More = [System.Collections.Generic.HashSet[string]]::new(); Rows = [System.Collections.Generic.List[object]]::new(); Plan = $null; Numbers = $null; ReadOnly = $false; Items = @(); Press = $null; Drag = $null; Timer = $null; Filling = $false }
     foreach ($pair in @('checks', '확인'), @('steps', '단계')) {
         $tab = [System.Windows.Controls.RadioButton]::new(); Set-WtStyle $tab 'Plan.SideTab'
         $tab.GroupName = 'PlanSide'; $tab.Tag = $pair[0]
@@ -56,8 +56,9 @@ function New-WtPlanSide([hashtable]$On) {
             $y = $e.GetPosition($s).Y
             if (-not $script:side.Drag) {
                 if ([Math]::Abs($y - $press.At.Y) -lt 5) { return }
-                $script:side.Drag = @{ Id = $press.Item.Id; Edge = -1 }
+                $script:side.Drag = @{ Id = $press.Item.Id; Edge = -1; Before = '' }
                 [void]$s.CaptureMouse()
+                Start-WtPlanOutlineScroll
             }
             Move-WtPlanOutlineDrag $y
             $e.Handled = $true
@@ -69,7 +70,7 @@ function New-WtPlanSide([hashtable]$On) {
             if ($script:side.Drag) { Stop-WtPlanOutlineDrag; $s.ReleaseMouseCapture(); $e.Handled = $true; return }
             if ($press -and $press.Item) { Invoke-WtPlanSideOn 'Go' $press.Item.Id }
         })
-    $list.Add_LostMouseCapture({ $script:side.Drag = $null; $script:side.Line.Visibility = 'Collapsed' })
+    $list.Add_LostMouseCapture({ $script:side.Drag = $null; $script:side.Line.Visibility = 'Collapsed'; if ($script:side.Timer) { $script:side.Timer.Stop() } })
     $list.Add_PreviewKeyDown({ param($s, $e) if (Invoke-WtPlanOutlineKey $e.Key $e.SystemKey (Get-WtKeyModifiers)) { $e.Handled = $true } })
     $root
 }
@@ -136,17 +137,19 @@ function Add-WtPlanCheckRow($Issue, [string]$Place, [string]$Text, [bool]$Allow)
     $row.FindName('Text').Text = $Text
     $button.ToolTip = $Text
     [System.Windows.Automation.AutomationProperties]::SetName($button, "$Place $Text")
-    $button.Tag = $Issue
-    $button.Add_Click({ param($s, $e) Invoke-WtPlanSideOn 'Issue' @(, $s.Tag) })
+    # 단추 · 메뉴는 확인 결과가 아니라 줄을 든다. 결과는 다시 볼 때마다 새것이라(든 글이 바뀜) 누를 때 줄의 지금 것을 쓴다
+    $entry = @{ Issue = $Issue; Index = -1; Button = $button; Allow = $(if ($Allow) { $allowButton }) }
+    $button.Tag = $entry
+    $button.Add_Click({ param($s, $e) Invoke-WtPlanSideOn 'Issue' @(, $s.Tag.Issue) })
     if ($Allow) {
-        $allowButton.Tag = $Issue
+        $allowButton.Tag = $entry
         [System.Windows.Automation.AutomationProperties]::SetName($allowButton, "괜찮음 $Place $Text")
-        $allowButton.Add_Click({ param($s, $e) Invoke-WtPlanSideOn 'Allow' @(, $s.Tag) })
+        $allowButton.Add_Click({ param($s, $e) Invoke-WtPlanSideOn 'Allow' @(, $s.Tag.Issue) })
         $button.ContextMenu = New-WtHomePinContextMenu
-        [void]$button.ContextMenu.Items.Add((New-WtMenuItem '괜찮음' { param($v) Invoke-WtPlanSideOn 'Allow' @(, $v) } $Issue))
+        [void]$button.ContextMenu.Items.Add((New-WtMenuItem '괜찮음' { param($v) Invoke-WtPlanSideOn 'Allow' @(, $v.Issue) } $entry))
     } else { $allowButton.Visibility = 'Collapsed' }
     [void]$script:side.Checks.Children.Add($row)
-    $script:side.Rows.Add(@{ Issue = $Issue; Button = $button; Allow = $(if ($Allow) { $allowButton }) })
+    $script:side.Rows.Add($entry)
 }
 
 <#
@@ -159,18 +162,22 @@ function Update-WtPlanChecks($Plan, [object[]]$Issues, $Counts, [datetime]$Today
     $side.Numbers = if ($Plan) { Get-WtWorkplanNumbers $Plan }
     $side.Counts['checks'].Text = if ($Plan) { [string]$Issues.Count } else { '' }
     $list = @(foreach ($issue in $Issues) { @{ Issue = $issue; Place = $(if ($issue.Step) { "$($side.Numbers[$issue.Step])단계" } else { '기본' }); Text = $(if ($null -eq $issue.Start) { [string]$issue.Text } else { Get-WtPlanIssueText $issue }) } })
+    # 바꿀 수 있는 것이 하나라도 있는 확인만 한꺼번에 바꾸는 단추를 둔다(그 번호의 단계가 없음 · 자리표를 쓰지 않는 칸이면 없음)
+    $convert = @{}
+    if ($Plan -and -not $ReadOnly) { foreach ($check in (Get-WtWorkplanChecks)) { if ($check.Convert) { $convert[$check.Name] = Test-WtWorkplanConvert $Plan @($Issues | Where-Object Check -CEQ $check.Name) } } }
     $sign = if ($Plan) {
-        "$($Plan.date)|$($Today.Ticks)|$ReadOnly|$($Counts.Dates),$($Counts.Refs),$($Counts.Sites)|$(@($Plan.builds | ForEach-Object { "$($_.n)@$($_.at)" }) -join ';')|$(@($side.More) -join ',')|" +
+        "$(@($convert.Keys | Sort-Object | ForEach-Object { "$_$($convert[$_])" }) -join ',')|$($Plan.date)|$($Today.Ticks)|$ReadOnly|$($Counts.Dates),$($Counts.Refs),$($Counts.Sites)|$(@($Plan.builds | ForEach-Object { "$($_.n)@$($_.at)" }) -join ';')|$(@($side.More) -join ',')|" +
         (@($list | ForEach-Object { "$($_.Issue.Check)/$($_.Issue.Level)/$($_.Issue.Step)/$($_.Issue.Field)/$($_.Issue.Line)/$($_.Issue.Start)/$($_.Issue.Length)/$($_.Place)/$($_.Text)" }) -join "`n")
     } else { '' }
     if ($side.Sign -ceq $sign) {
         # 같은 줄이어도 결과 객체는 새것이다(저장한 글 전체가 든다): 누를 때 쓸 것만 바꾼다
-        foreach ($row in $side.Rows) { $match = $list[$row.Index]; if ($match) { $row.Issue = $match.Issue; $row.Button.Tag = $match.Issue; if ($row.Allow) { $row.Allow.Tag = $match.Issue } } }
+        foreach ($row in $side.Rows) { $match = $list[$row.Index]; if ($match) { $row.Issue = $match.Issue } }
         return
     }
     $side.Sign = $sign
     $focusAt = -1
     for ($i = 0; $i -lt $side.Rows.Count; $i++) { if ($side.Rows[$i].Button.IsKeyboardFocused -or ($side.Rows[$i].Allow -and $side.Rows[$i].Allow.IsKeyboardFocused)) { $focusAt = $i } }
+    $inside = $side.Checks.IsKeyboardFocusWithin
     $side.Checks.Children.Clear(); $side.Rows.Clear()
     if (-not $Plan) { return }
 
@@ -196,8 +203,7 @@ function Update-WtPlanChecks($Plan, [object[]]$Issues, $Counts, [datetime]$Today
                 $more.Add_Click({ param($s, $e) [void]$script:side.More.Add([string]$s.Tag); Invoke-WtPlanSideOn 'Again' })
                 [void]$side.Checks.Children.Add($more)
             }
-            # 바꿀 수 있는 것이 하나도 없으면(그 번호의 단계가 없음 · 자리표를 쓰지 않는 칸) 단추를 두지 않는다
-            if ($check.Convert -and -not $ReadOnly -and (Convert-WtWorkplanIssue $Plan @($found | ForEach-Object { $_.Issue })).Changed) {
+            if ($convert[$check.Name]) {
                 $all = New-WtButton $(if ($check.Convert -ceq 'date') { '모두 작업 일자로' } else { '모두 잇기' }); Set-WtStyle $all 'Plan.CheckAll'; $all.Tag = $check.Name
                 $all.Add_Click({ param($s, $e) Invoke-WtPlanSideOn 'Convert' ([string]$s.Tag) })
                 [void]$side.Checks.Children.Add($all)
@@ -223,7 +229,9 @@ function Update-WtPlanChecks($Plan, [object[]]$Issues, $Counts, [datetime]$Today
             [void]$side.Checks.Children.Add($box)
         }
     }
+    # 누른 단추 · 줄이 없어졌으면 남은 줄, 없으면 확인 탭에 포커스를 둔다
     if ($focusAt -ge 0 -and $side.Rows.Count) { [void]$side.Rows[[Math]::Min($focusAt, $side.Rows.Count - 1)].Button.Focus() }
+    elseif ($inside) { [void]$side.Tabs['checks'].Focus() }
 }
 function Add-WtPlanIndexedRow($List, $One, [bool]$Allow) {
     Add-WtPlanCheckRow $One.Issue $One.Place $One.Text $Allow
@@ -297,27 +305,34 @@ function Set-WtPlanOutlineFocus([string]$Id) {
     if ($container) { [void]$container.Focus() }
 }
 
-# 끌어 옮기기: 목차 줄의 가운데를 넘으면 그 아래. 놓을 자리(0 ~ n)를 선으로 보인다
+# 끌어 옮기기: 목차 줄의 가운데를 넘으면 그 아래. 놓을 자리(0 ~ n)를 선으로 보인다.
+# 목차는 보이는 줄만 만들어 둔다(가상화): 위로 넘어간 줄은 세고, 만들어 둔 줄을 지나면 거기서 멈춘다
 function Get-WtPlanOutlineEdge([double]$Y) {
     $side = $script:side
-    $edge = 0; $top = 0.0
+    $Y = [Math]::Max(0, [Math]::Min($Y, $side.List.ActualHeight - 1))   # 마우스를 잡은 채 목차 밖으로 나가도 보이는 끝까지
+    $edge = 0; $top = 0.0; $seen = $false
     foreach ($item in $side.Items) {
-        if ($item.IsHead) { continue }
         $box = $side.List.ItemContainerGenerator.ContainerFromItem($item)
+        if ($seen -and -not $box) { break }
+        if ($box) { $seen = $true }
+        if ($item.IsHead) { continue }
         if ($box) {
             $at = $box.TranslatePoint([System.Windows.Point]::new(0, 0), $side.List).Y
-            if ($Y -lt $at + $box.ActualHeight / 2) { return @{ Edge = $edge; Y = $at } }
+            if ($Y -lt $at + $box.ActualHeight / 2) { return @{ Edge = $edge; Y = [Math]::Min($at, $side.List.ActualHeight - 1) } }
             $top = $at + $box.ActualHeight
         }
         $edge++
     }
-    @{ Edge = $edge; Y = $top }
+    @{ Edge = $edge; Y = [Math]::Min($top, $side.List.ActualHeight - 1) }
 }
+function Get-WtPlanOutlineIds { @(foreach ($item in $script:side.Items) { if (-not $item.IsHead) { $item.Id } }) }
 function Move-WtPlanOutlineDrag([double]$Y) {
     $side = $script:side
     if (-not $side.Drag) { return }
     $at = Get-WtPlanOutlineEdge $Y
     $side.Drag.Edge = $at.Edge
+    $ids = @(Get-WtPlanOutlineIds)
+    $side.Drag.Before = if ($at.Edge -lt $ids.Count) { $ids[$at.Edge] } else { '' }   # 놓기 전에 순서가 바뀌어도 그 단계 앞
     $side.Line.Margin = [System.Windows.Thickness]::new(8, [Math]::Max(0, $at.Y - 1), 8, 0)
     $side.Line.Visibility = 'Visible'
 }
@@ -325,12 +340,30 @@ function Stop-WtPlanOutlineDrag {
     $side = $script:side
     $drag = $side.Drag
     $side.Drag = $null
+    if ($side.Timer) { $side.Timer.Stop() }
     $side.Line.Visibility = 'Collapsed'
     if (-not $drag -or $drag.Edge -lt 0) { return }
-    $ids = @($side.Items | Where-Object { -not $_.IsHead } | ForEach-Object Id)
-    $from = [array]::IndexOf($ids, $drag.Id)
-    $to = if ($drag.Edge -gt $from) { $drag.Edge - 1 } else { $drag.Edge }
-    if ($from -ge 0 -and $to -ne $from) { Invoke-WtPlanSideOn 'Act' 'move', @($drag.Id, $to) }
+    Invoke-WtPlanSideOn 'Act' 'moveBefore', @($drag.Id, $drag.Before)
+}
+# 목차의 위 · 아래 끝에 대고 있으면 천천히 스크롤한다
+function Start-WtPlanOutlineScroll {
+    $side = $script:side
+    if (-not $side.Timer) {
+        $side.Timer = [System.Windows.Threading.DispatcherTimer]::new()
+        $side.Timer.Interval = [TimeSpan]::FromMilliseconds(80)
+        $side.Timer.Add_Tick({ if ($script:side.Drag) { Step-WtPlanOutlineScroll ([System.Windows.Input.Mouse]::GetPosition($script:side.List).Y) } else { $script:side.Timer.Stop() } })
+    }
+    $side.Timer.Start()
+}
+function Step-WtPlanOutlineScroll([double]$Y) {
+    $list = $script:side.List
+    $down = if ($Y -lt 16) { $false } elseif ($Y -gt $list.ActualHeight - 16) { $true } else { return }
+    $node = $list
+    while ($node -and $node -isnot [System.Windows.Controls.ScrollViewer]) { $node = if ([System.Windows.Media.VisualTreeHelper]::GetChildrenCount($node)) { [System.Windows.Media.VisualTreeHelper]::GetChild($node, 0) } }
+    if (-not $node) { return }
+    if ($down) { $node.LineDown() } else { $node.LineUp() }
+    $list.UpdateLayout()
+    Move-WtPlanOutlineDrag $Y
 }
 
 Export-ModuleMember -Function New-WtPlanSide, Update-WtPlanChecks, Update-WtPlanOutline, Set-WtPlanOutlineCurrent, Set-WtPlanOutlineFocus, Set-WtPlanSideTab, Hide-WtPlanSideOverlay, Format-WtPlanGap

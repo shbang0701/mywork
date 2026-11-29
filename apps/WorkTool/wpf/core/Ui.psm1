@@ -2550,7 +2550,7 @@ $script:stylesXaml = @'
         <DockPanel x:Name="Side" Grid.Column="2" HorizontalAlignment="Right" VerticalAlignment="Center" Visibility="Collapsed" Margin="8,0,0,0">
           <TextBlock DockPanel.Dock="Left" Text="&#xEB90;" Style="{DynamicResource Plan.StateIcon}"/><TextBlock x:Name="Error" Style="{DynamicResource Plan.DateError}"/>
         </DockPanel>
-        <Button x:Name="Pick" Grid.Column="3" Style="{DynamicResource Plan.DateButton}" ToolTip="달력에서 고르기" AutomationProperties.Name="달력에서 고르기"><TextBlock Text="&#xE787;" Style="{DynamicResource Plan.DateGlyph}"/></Button>
+        <Button x:Name="Pick" Grid.Column="3" Style="{DynamicResource Plan.DateButton}" ToolTip="달력에서 고르기 (F4)" AutomationProperties.Name="달력에서 고르기"><TextBlock Text="&#xE787;" Style="{DynamicResource Plan.DateGlyph}"/></Button>
       </Grid>
       <Popup x:Name="Picker" StaysOpen="False" AllowsTransparency="True" Placement="Bottom" PopupAnimation="None"/>
     </Grid>
