@@ -1,10 +1,29 @@
 # 애드온(탭) 목록. 탭 하나 = addons\<이름>\ 폴더 하나이고, 그 모듈이 불러와질 때 Register-WtAddon으로 자기를 등록한다.
 # 셸 · 홈 · 도움말은 이 목록만 보고 메뉴 · 카드 · 설명을 만든다. 탭을 더하거나 빼도 코어 코드는 고치지 않는다.
 # 탭의 검사는 같은 폴더의 Test-<이름>.ps1에 두면 tests\Test-Core.ps1이 찾아서 돌린다.
+# 탭 하나를 다시 모듈로 나눌 때는 모듈 하나 = addons\<탭>\<모듈>\ 폴더 하나이고, 그 모듈이 Register-WtPart로 자기를 등록한다.
 
 $ErrorActionPreference = 'Stop'
 
 $script:addons = [System.Collections.Generic.List[hashtable]]::new()
+$script:parts = [System.Collections.Generic.List[hashtable]]::new()
+
+# 등록 값 다듬기 (탭 · 모듈이 같이 쓴다). Owner는 오류 글에 보일 이름
+# 쉼표 없이 한 쌍만 주면 배열이 펴져서 들어온다 → 한 쌍으로 되돌린다
+function ConvertTo-WtShortcutRows([string]$Owner, [object[]]$Rows) {
+    if ($Rows.Count -and $Rows[0] -is [string]) { $Rows = @(, $Rows) }
+    foreach ($row in $Rows) {
+        if (@($row).Count -notin 2, 3) { throw "${Owner}의 단축키는 @('키', '설명') 또는 @('키', '설명', '주제') 모양이어야 합니다." }
+    }
+    , @($Rows)
+}
+function ConvertTo-WtExitEntry([string]$Owner, $ConfirmExit) {
+    if (-not $ConfirmExit) { return }
+    foreach ($key in 'Pending', 'Confirm') {
+        if ($ConfirmExit[$key] -isnot [scriptblock]) { throw "${Owner}의 ConfirmExit에는 $key(함수)가 필요합니다." }
+    }
+    [pscustomobject]@{ Pending = $ConfirmExit.Pending; Confirm = $ConfirmExit.Confirm }
+}
 
 <#
 등록 항목
@@ -108,11 +127,7 @@ function Register-WtAddon {
         [scriptblock]$SettingRows,
         [hashtable]$QuickCapture
     )
-    # 쉼표 없이 한 쌍만 주면 배열이 펴져서 들어온다 → 한 쌍으로 되돌린다
-    if ($Shortcuts.Count -and $Shortcuts[0] -is [string]) { $Shortcuts = @(, $Shortcuts) }
-    foreach ($s in $Shortcuts) {
-        if (@($s).Count -notin 2, 3) { throw "애드온 '$Id'의 단축키는 @('키', '설명') 또는 @('키', '설명', '주제') 모양이어야 합니다." }
-    }
+    $keyRows = ConvertTo-WtShortcutRows "애드온 '$Id'" $Shortcuts
     $relatedEntry = $null
     if ($Related) {
         if (-not ($Related.Name -is [string] -and $Related.Name.Trim())) { throw "애드온 '$Id'의 Related에는 Name(글)이 필요합니다." }
@@ -128,13 +143,7 @@ function Register-WtAddon {
         $relatedEntry = [pscustomobject]@{ Name = $Related.Name.Trim(); Templates = $templates
             Find = $Related.Find; Pick = $Related.Pick; New = $Related.New; Window = $Related.Window }
     }
-    $exitEntry = $null
-    if ($ConfirmExit) {
-        foreach ($key in 'Pending', 'Confirm') {
-            if ($ConfirmExit[$key] -isnot [scriptblock]) { throw "애드온 '$Id'의 ConfirmExit에는 $key(함수)가 필요합니다." }
-        }
-        $exitEntry = [pscustomobject]@{ Pending = $ConfirmExit.Pending; Confirm = $ConfirmExit.Confirm }
-    }
+    $exitEntry = ConvertTo-WtExitEntry "애드온 '$Id'" $ConfirmExit
     $captureEntry = $null
     if ($QuickCapture) {
         if (-not ($QuickCapture.Name -is [string] -and $QuickCapture.Name.Trim())) { throw "애드온 '$Id'의 QuickCapture에는 Name(글)이 필요합니다." }
@@ -161,12 +170,108 @@ function Register-WtAddon {
             CalendarItems = $CalendarItems; ImportLegacy = $ImportLegacy; OnExit = $OnExit
             Description = $Description
             SavePending = $SavePending; ConfirmExit = $exitEntry; WarmUp = $WarmUp
-            Help = @($Help); Shortcuts = @($Shortcuts); HelpCard = $HelpCard
+            Help = @($Help); Shortcuts = $keyRows; HelpCard = $HelpCard
             Related = $relatedEntry; DateMenu = $DateMenu
             Tick = $Tick; TickSeconds = $TickSeconds; SettingRows = $SettingRows; QuickCapture = $captureEntry
         })
     # 같은 탭을 다시 등록하면서 표시 함수를 뺐으면 옛 등록도 없앤다.
     Register-WtCalendarSource -Id "addon:$Id" -Page $Id -CalendarItems $CalendarItems
+}
+
+# ---- 탭 안 모듈 ---------------------------------------------------------------------------------
+
+<#
+탭 하나를 화면 여럿(모듈)으로 나눌 때 쓴다. 모듈은 자기를 등록하고, 탭의 틀은 Get-WtPart로 받은 것만 그린다.
+틀은 모듈 이름을 모르고 모듈끼리 서로 부르지 않으므로, 모듈을 더하거나 빼는 일은 그 폴더 하나로 끝난다.
+앱은 addons 아래를 전체 경로 순서로 불러서 모듈이 탭보다 먼저 불릴 수도, 나중에 불릴 수도 있다. 그래서 등록할 때 탭이 없어도 된다
+(끝내 없는 탭의 모듈은 어디에도 보이지 않는다). 같은 탭의 같은 Id를 다시 등록하면 바꾼다.
+등록 항목
+  Parent       탭 Id
+  Id           탭 안에서 겹치지 않는 영문 소문자 ID. 마지막으로 고른 모듈을 기억하는 데도 쓴다
+  Title        모듈 줄에 보이는 이름
+  Icon         Segoe 아이콘 글꼴 글자 코드
+  Order        모듈 줄 순서 (작을수록 위). 고른 적이 없으면 맨 위 모듈을 연다
+  NewList      { } → 왼쪽 카드에 놓을 목록 요소 (맨 위 줄은 New-WtPartListHead)
+  NewView      { } → 오른쪽에 놓을 화면 요소. 카드와 보조 칸을 스스로 둔다.
+               처음 고를 때 NewList 다음 NewView를 한 번씩 부르고, 그 뒤로는 만든 것을 다시 쓴다.
+               화면 요소만 만든다: 조회 · 타이머 시작은 Refresh로 미룬다 (탭의 WarmUp 'View'가 미리 만들 수 있다)
+  Refresh      { } → 탭에 들어올 때와 모듈을 고를 때마다 부른다 (선택)
+  KeyPrefix    이 모듈이 맡는 항목 키의 앞 글 목록, 예: @('flow:', 'script:') (선택). 홈 바로 가기는 탭 Id와 키만 남기므로
+               틀이 이것으로 모듈을 찾는다. 디스크를 보지 않고 정해야 해서 글로 둔다. 같은 탭의 다른 모듈과 겹치면 안 된다
+  OnOpen       { param($OpenArgs) } → KeyPrefix에 맞는 항목 열기. 이 모듈을 고르고 Refresh한 뒤 부른다 (선택)
+  ShortcutExists { param($Key) } → 그 항목이 남아 있으면 $true (선택). 없으면 남아 있는 것으로 본다
+  PageKey      { param($Key, $Modifiers) } → 이 모듈이 골라져 있을 때 누른 키. 포커스가 모듈 줄 · 왼쪽 메뉴에 있어도 온다.
+               처리했으면 $true. 한글 조합 중인 키는 오지 않는다 (선택)
+  SavePending  { } → 다른 모듈로 옮길 때 · 탭을 떠날 때 · 끝낼 때 저장. 실패하면 $false.
+                     탭을 떠날 때 · 끝낼 때는 셸이 다시 시도 · 그대로 진행 · 취소를 묻는다.
+                     모듈만 옮길 때는 묻지 않는다: 화면과 고친 내용이 그대로 남는다 (선택)
+  ConfirmExit  @{ Pending = { }; Confirm = { } } 끝내기 전에 묻기. 뜻은 Register-WtAddon과 같고, Confirm 앞에 그 모듈을 고른다 (선택)
+  OnExit       { } → 끝내기 직전 타이머 · 조회 등 실행 자원 정리 (선택)
+  Help         도움말 「탭」의 탭 설명에 이어 붙일 줄 (선택)
+  Shortcuts    도움말 「단축키」의 탭 묶음에 넣을 줄. 모양은 Register-WtAddon과 같다 (선택).
+               켜진 탭의 모듈이 둘 이상이면 주제를 주지 않은 줄은 모듈 이름을 주제로 쓴다
+#>
+function Register-WtPart {
+    param(
+        [Parameter(Mandatory)][ValidatePattern('^[a-z0-9-]+$', Options = 'None')][string]$Parent,
+        [Parameter(Mandatory)][ValidatePattern('^[a-z0-9-]+$', Options = 'None')][string]$Id,
+        [Parameter(Mandatory)][string]$Title,
+        [int]$Icon = 0xE10C,
+        [int]$Order = 100,
+        [Parameter(Mandatory)][scriptblock]$NewList,
+        [Parameter(Mandatory)][scriptblock]$NewView,
+        [scriptblock]$Refresh,
+        [ValidatePattern('^[a-z0-9-]+:$', Options = 'None')][string[]]$KeyPrefix = @(),
+        [scriptblock]$OnOpen,
+        [scriptblock]$ShortcutExists,
+        [scriptblock]$PageKey,
+        [scriptblock]$SavePending,
+        [hashtable]$ConfirmExit,
+        [scriptblock]$OnExit,
+        [string[]]$Help = @(),
+        [object[]]$Shortcuts = @()
+    )
+    $keyRows = ConvertTo-WtShortcutRows "모듈 '$Parent/$Id'" $Shortcuts
+    $exitEntry = ConvertTo-WtExitEntry "모듈 '$Parent/$Id'" $ConfirmExit
+    foreach ($other in $script:parts) {
+        if ($other.Parent -cne $Parent -or $other.Id -ceq $Id) { continue }
+        foreach ($prefix in $KeyPrefix) {
+            if ($other.KeyPrefix -ccontains $prefix) { throw "모듈 '$Parent/$Id'의 키 앞 글 '$prefix'은(는) 모듈 '$($other.Id)'이(가) 이미 씁니다." }
+        }
+    }
+    for ($i = $script:parts.Count - 1; $i -ge 0; $i--) {
+        if ($script:parts[$i].Parent -ceq $Parent -and $script:parts[$i].Id -ceq $Id) { $script:parts.RemoveAt($i) }
+    }
+    $script:parts.Add(@{
+            Parent = $Parent; Id = $Id; Title = $Title; Icon = $Icon; Order = $Order
+            NewList = $NewList; NewView = $NewView; Refresh = $Refresh
+            KeyPrefix = @($KeyPrefix); OnOpen = $OnOpen; ShortcutExists = $ShortcutExists; PageKey = $PageKey
+            SavePending = $SavePending; ConfirmExit = $exitEntry; OnExit = $OnExit
+            Help = @($Help); Shortcuts = $keyRows
+        })
+}
+
+# 모듈을 순서대로 돌려준다. -All이 없으면 없는 탭 · 꺼진 탭의 모듈은 뺀다 (끝내기 정리처럼 꺼진 탭도 봐야 할 때 -All)
+function Get-WtPart {
+    param([string]$Parent, [string]$Id, [switch]$All)
+    $list = @($script:parts | Where-Object { (-not $Parent -or $_.Parent -ceq $Parent) -and (-not $Id -or $_.Id -ceq $Id) })
+    if (-not $All) { $list = @($list | Where-Object { Get-WtAddon -Id $_.Parent }) }
+    $list | Sort-Object { $_.Parent }, { $_.Order }, { $_.Id }
+}
+
+# 도움말에 실을 탭의 설명 줄 · 단축키 줄: 탭이 등록한 것 + 그 탭의 모듈이 등록한 것(모듈 순서)
+function Get-WtAddonHelp($Addon) {
+    foreach ($line in @($Addon.Help)) { if ($line) { $line } }
+    foreach ($part in @(Get-WtPart -Parent $Addon.Id -All)) { foreach ($line in $part.Help) { if ($line) { $line } } }
+}
+function Get-WtAddonShortcuts($Addon) {
+    foreach ($row in @($Addon.Shortcuts)) { , @($row) }
+    $list = @(Get-WtPart -Parent $Addon.Id -All)
+    foreach ($part in $list) {
+        foreach ($row in $part.Shortcuts) {
+            if ($list.Count -gt 1 -and @($row).Count -eq 2) { , @($row[0], $row[1], $part.Title) } else { , @($row) }
+        }
+    }
 }
 
 function Get-WtHomeCards {
@@ -367,4 +472,5 @@ function Get-WtCalendarItems([datetime]$From, [datetime]$To, [string[]]$Exclude 
 }
 
 Export-ModuleMember -Function Get-WtCalendarStores, Register-WtAddon, Get-WtAddon, Get-WtCalendarItems, Get-WtHomeCards, Get-WtCalendarHost, Get-WtCalendarMark, Get-WtRelatedSource,
-    Get-WtDateMenuItems, Test-WtCalendarPartDay, Invoke-WtAddonTick, Get-WtAddonTickError, Start-WtAddonTicks, Stop-WtAddonTicks, Get-WtAddonSettingRows, Get-WtQuickCapture
+    Get-WtDateMenuItems, Test-WtCalendarPartDay, Invoke-WtAddonTick, Get-WtAddonTickError, Start-WtAddonTicks, Stop-WtAddonTicks, Get-WtAddonSettingRows, Get-WtQuickCapture,
+    Register-WtPart, Get-WtPart, Get-WtAddonHelp, Get-WtAddonShortcuts

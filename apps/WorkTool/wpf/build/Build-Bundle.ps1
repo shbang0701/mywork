@@ -51,9 +51,10 @@ $addonFiles = @(Get-ChildItem (Join-Path $src 'addons') -Filter '*.psm1' -Recurs
 foreach ($file in $addonFiles) {
     $rel = [System.IO.Path]::GetRelativePath($src, $file.FullName).Replace('/', '\')
     # 탭 폴더에 모듈이 여럿이면(메모: Memo · MemoEditor · MemoText) 이름이 겹치지 않게 파일 이름을 붙인다.
-    # 같은 이름으로 Import-Module -Force를 하면 앞 모듈이 빠질 수 있다
+    # 같은 이름으로 Import-Module -Force를 하면 앞 모듈이 빠질 수 있다. 탭 안 모듈 폴더(업무)도 다른 탭과 겹치지 않게 탭 이름을 앞에 붙인다
     $siblings = @($addonFiles | Where-Object { $_.DirectoryName -eq $file.DirectoryName }).Count
-    $name = if ($siblings -gt 1) { "WorkTool.addon.$($file.Directory.Name).$($file.BaseName)" } else { "WorkTool.addon.$($file.Directory.Name)" }
+    $place = [System.IO.Path]::GetRelativePath((Join-Path $src 'addons'), $file.DirectoryName) -replace '[\\/]', '.'
+    $name = if ($siblings -gt 1) { "WorkTool.addon.$place.$($file.BaseName)" } else { "WorkTool.addon.$place" }
     $blocks.Add((Get-ModuleBlock $name $file.FullName $rel))
 }
 $bundled = "#region 모듈 (묶음 파일: build\Build-Bundle.ps1이 넣음)`n" + ($blocks -join "`n`n") + "`n#endregion"

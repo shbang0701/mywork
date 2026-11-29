@@ -1,6 +1,7 @@
 <#
 .SYNOPSIS
-    업무 탭을 임시 데이터와 가짜 스크립트로 검사한다: 스크립트 읽기 · 폼 칸 · 값 검사 · 인수 · 실행 · 취소 · 기록 · 화면.
+    업무 탭의 스크립트 모듈을 임시 데이터와 가짜 스크립트로 검사한다: 스크립트 읽기 · 폼 칸 · 값 검사 · 인수 · 실행 · 취소 · 기록 · 화면.
+    화면은 업무 탭의 틀에 얹어서 본다(틀 자체의 검사는 위 폴더의 Test-Workflows.ps1).
     저장소 scripts/의 스크립트가 업무 탭 약속(docs/plans/workflows-design.md)을 지키는지도 본다.
 
 .DESCRIPTION
@@ -11,13 +12,16 @@
     pwsh -NoProfile -STA -File apps/WorkTool/wpf/addons/workflows/scripts/Test-Scripts.ps1
 #>
 #Requires -Version 7.0
+# 전체 검사 -NoDesktop 제외: 가짜 스크립트 프로세스를 띄우고 끝낸다
 [CmdletBinding()]
 param()
 
 $ErrorActionPreference = 'Stop'
 . (Join-Path (Split-Path (Split-Path (Split-Path $PSScriptRoot -Parent) -Parent) -Parent) 'tests/TestKit.ps1')
 Import-WtTestCore
+# 앱과 같은 순서(전체 경로 순): 모듈이 틀보다 먼저 불린다
 Import-Module (Join-Path $PSScriptRoot 'Scripts.psm1') -Force -DisableNameChecking
+Import-Module (Join-Path (Split-Path $PSScriptRoot -Parent) 'Workflows.psm1') -Force -DisableNameChecking
 $mod = Get-Module Scripts
 $test = New-WtTestData 'workflows'
 $running = [System.Collections.Generic.List[object]]::new()
@@ -131,6 +135,28 @@ exit $ExitWith
     [void](Write-WtTestScript 'Needs-Array.ps1' "<#`n.SYNOPSIS`n    배열이 필수`n#>`nparam([Parameter(Mandatory)][string[]]`$Names)`n`$Names")
     $readInput = Write-WtTestScript 'Read-Input.ps1' "<#`n.SYNOPSIS`n    키 입력을 기다림`n#>`n`$ErrorActionPreference = 'Stop'`n`$x = Read-Host '입력'`n`"받음: `$x`""
     $sleeper = Write-WtTestScript 'Long-Sleep.ps1' "<#`n.SYNOPSIS`n    오래 걸림`n#>`n'시작'`nStart-Sleep -Seconds 30`n'끝'"
+
+    # ---- 등록: 나누기 전과 같은 것이 같은 자리에 보인다 ----
+    $part = Get-WtPart -Parent 'workflows' -Id 'scripts'
+    $tab = Get-WtAddon -Id 'workflows'
+    Assert-WtTest '스크립트 모듈: 이름 · 아이콘 E756 · 맡는 키(flow: · script:)로 업무 탭에 등록한다' (
+        $part.Title -ceq '스크립트' -and $part.Icon -eq 0xE756 -and ($part.KeyPrefix -join ',') -ceq 'flow:,script:' -and $part.OnOpen -and $part.ShortcutExists -and $part.PageKey -and $part.OnExit)
+    Assert-WtTest '업무 탭: 도움말 두 줄 · F5 · 메뉴 자리 · 미리 만들기는 나누기 전과 같다 (모듈이 하나면 F5에 주제를 붙이지 않음)' (
+        (@(Get-WtAddonHelp $tab) -join '|') -ceq 'PowerShell 스크립트를 입력 폼으로 실행합니다.|입력값을 업무로 저장해 다시 씁니다.' -and
+        (@(Get-WtAddonShortcuts $tab | ForEach-Object { $_ -join '=' }) -join '|') -ceq 'F5=스크립트 목록 새로 고침' -and
+        $tab.Title -ceq '업무' -and $tab.Group -ceq '작업' -and $tab.Order -eq 60 -and $tab.WarmUp -ceq 'View')
+    # 예전에 저장한 홈 바로 가기(page = workflows)는 그대로 보인다: 있는 업무는 남고 지운 업무는 빠진다
+    Save-WtFlows @([pscustomobject](New-WtFlow '바로 가기 업무' $sample @{} 'app'))
+    $shortcutId = [string]@(Get-WtFlows)[0].id
+    $used = Get-WtStamp ([DateTimeOffset]::Now.AddMinutes(-5))
+    $oldShortcuts = @(foreach ($k in "flow:$shortcutId", 'flow:지운-업무', "script:$sample") {
+            [pscustomobject]@{ id = $k; page = 'workflows'; key = $k; title = "예전 $k"; sub = '업무'; icon = 0xE756; uses = @($used); pinned = $false; pinOrder = $null; created = $used; updated = $used }
+        })
+    [void](Save-WtStore (Open-WtStore 'shortcuts' 1) $oldShortcuts)
+    $seen = @(Get-WtShortcuts | Sort-Object Key)
+    Assert-WtTest '업무: 예전에 저장한 홈 바로 가기가 그대로 보이고, 지운 업무만 빠진다' (
+        ($seen.Key -join '|') -ceq "flow:$shortcutId|script:$sample" -and -not @($seen | Where-Object { $_.Page -cne 'workflows' -or $_.Sub -cne '업무' -or $_.Icon -ne 0xE756 }).Count) ($seen.Key -join '|')
+    Save-WtFlows @()
 
     # ---- 스크립트 찾기 ----
     $groups = @(Find-WtFlowScripts @($scriptsRoot, (Join-Path $test.Root '없는 폴더')))
@@ -492,6 +518,17 @@ try {
         (@(Get-WtTestTexts $helpLook.Button) -join '') -ceq [string][char]0xE76C -and $helpLook.Button.ToolTip -ceq '설명 접기' -and
         [Windows.Automation.AutomationProperties]::GetName($helpLook.Button) -ceq '설명 접기' -and
         -not @($helpLook.Texts | Where-Object { $_ -like '*도움말과 최근 실행 기록이*' }).Count -and $helpLook.Card.CornerRadius.TopLeft -eq 8)
+    # 왼쪽 카드: 모듈이 하나면 모듈 줄 · 구분선이 없고, 목록 머리(스크립트 + 폴더 추가) · 트리 · 목록에서 빼기가 이 모듈의 목록 안에 있다
+    $listLook = & (Get-Module Workflows) { @{ Rows = "$($script:ui.RowBox.Visibility)/$($script:ui.Divider.Visibility)"; List = $script:ui.ListHost.Content; View = $script:ui.ViewHost.Content; Left = $script:ui.Left.FindName('Title').Text } }
+    $head = $listLook.List.Children[0]
+    Assert-WtTest 'WPF 업무: 왼쪽 카드는 「업무」 · 목록 머리 「스크립트」 + [폴더 추가] · 트리 · [목록에서 빼기], 모듈이 하나면 모듈 줄 · 구분선은 없다' (
+        $listLook.Rows -ceq 'Collapsed/Collapsed' -and $listLook.Left -ceq '업무' -and $head.Children[1].Text -ceq '스크립트' -and $head.Children[0].ToolTip -ceq '폴더 추가' -and
+        [Windows.Automation.AutomationProperties]::GetName($head.Children[0]) -ceq '폴더 추가' -and [object]::ReferenceEquals($listLook.List.Children[1], (& $mod { $script:ui.RemoveRoot })) -and
+        [object]::ReferenceEquals($listLook.List.Children[2], (& $mod { $script:ui.Tree })) -and [object]::ReferenceEquals($listLook.View, (& $mod { $script:ui.PageGrid }))) $listLook.Rows
+    # F5: 화면 맨 위 요소의 키 처리(포커스가 왼쪽 메뉴에 있으면 셸이 여기에 다시 올린다) → 틀 → 이 모듈
+    $f5 = & (Get-Module Workflows) { @{ F5 = (Invoke-WtFrameKey ([System.Windows.Input.Key]::F5) ([System.Windows.Input.ModifierKeys]::None)); F6 = (Invoke-WtFrameKey ([System.Windows.Input.Key]::F6) ([System.Windows.Input.ModifierKeys]::None)) } }
+    Assert-WtTest 'WPF 업무: F5는 스크립트 목록을 새로 읽고 알리며, 다른 키는 처리하지 않는다' ($f5.F5 -eq $true -and $f5.F6 -eq $false -and (& $mod { $script:ui.Note.Text }) -ceq '스크립트 목록을 새로 읽었습니다.')
+    & $mod { Set-WtFlowNote '' }
     $top = & $mod { @($script:ui.Tree.Items | ForEach-Object { $_.Header.Children[1].Text }) }
     Assert-WtTest 'WPF 업무: 목록은 저장한 업무 · 스크립트 폴더 · 없는 폴더 표시' ($top.Count -eq 3 -and $top[0] -eq '저장한 업무' -and $top[1] -eq '스크립트 폴더' -and $top[2] -eq '없는 폴더 · 폴더 없음') ($top -join ' / ')
     & $mod { $script:testHelp = $script:ui.HelpPanel.Children[0]; Update-WtFlowsView }
@@ -588,7 +625,8 @@ try {
     } $view $sample (Join-Path $scriptsRoot 'NoHelp-Script.ps1')
     Assert-WtTest 'WPF 업무: 칸이 많으면 폼만 스크롤하고 출력 칸에 높이를 남기며, 칸이 적으면 폼은 칸 높이만큼만 쓴다' ($heights.Max -lt 10000 -and $heights.Form -le $heights.Max + 1 -and $heights.Extent -gt $heights.Form -and $heights.Out -ge 120 -and $heights.FewForm -lt $heights.FewMax) ($heights | ConvertTo-Json -Compress)
     # 글자 「크게」(배율 1.12)에서도 세 칸 폼(대상 · 포트 · 대기 시간)의 마지막 칸이 잘리지 않는다(11-22 실사용 보고 14): 폼 전체가 출력 칸 120을 남기고
-    # 들어가면 스크롤 없이 다 보인다. 1280 × 764 창의 내용(1224 × 700)에 실행 결과 줄이 보이는 상태(실사용 화면과 같음)로 실제 배치를 잰다.
+    # 들어가면 스크롤 없이 다 보인다. 1280 × 708 창의 내용(1224 × 644)에 실행 결과 줄이 보이는 상태로 실제 배치를 잰다
+    # (실사용 화면은 1280 × 764였다. 화면 제목 줄 56이 없어져 가운데 카드 높이가 같은 크기로 맞췄다).
     # 이 높이에서 폼은 「남는 높이의 60% · 출력 240」 한도보다 크고 「출력 120」 한도 안이다(조건이 깨지면 검사 자료부터 본다)
     $threeRoot = Join-Path $test.Root '세 칸 폼'
     [void][System.IO.Directory]::CreateDirectory($threeRoot)
@@ -621,7 +659,7 @@ param(
             while ((-not $script:info -or $script:info.Loading) -and $watch.ElapsedMilliseconds -lt 5000) { Update-WtWork; Start-Sleep -Milliseconds 20 }
             $script:ui.Status.Visibility = 'Visible'
             Show-WtFlowResult ([pscustomobject]@{ started = '2026-11-22 19:16:35'; ended = '2026-11-22 19:16:36'; whatIf = $false; exitCode = 0 }) 'success'
-            for ($pass = 0; $pass -lt 3; $pass++) { $v.Measure([System.Windows.Size]::new(1224, 700)); $v.Arrange([System.Windows.Rect]::new(0, 0, 1224, 700)); $v.UpdateLayout() }
+            for ($pass = 0; $pass -lt 3; $pass++) { $v.Measure([System.Windows.Size]::new(1224, 644)); $v.Arrange([System.Windows.Rect]::new(0, 0, 1224, 644)); $v.UpdateLayout() }
             $u = $script:ui; $g = $u.CenterGrid
             $fixed = 0; foreach ($i in 0, 2, 3, 4) { $fixed += $g.RowDefinitions[$i].ActualHeight }
             $last = $script:fields[-1].Input
@@ -662,31 +700,31 @@ param(
     try {
         $narrow = & $mod {
             param($v, $shellMod)
-            # 가운데 카드 · 오른쪽 칸은 화면 격자의 열(1 · 2)로 찾는다. 아래 두 번째 블록도 쓰게 모듈 범위에 둔다
+            # 가운데 카드 · 오른쪽 칸은 모듈 화면 격자의 열(0 · 1)로 찾는다. 아래 두 번째 블록도 쓰게 모듈 범위에 둔다
             $script:testView = $v; $script:testShell = $shellMod
             $script:testColumn = { param($i) @($script:ui.PageGrid.Children | Where-Object { [System.Windows.Controls.Grid]::GetColumn($_) -eq $i })[0].ActualWidth }
             $script:testPanel = & $shellMod { param($r) @(Get-WtSidePanels $r)[0] } $script:ui.PageGrid
             $script:testLay = { param($w) for ($pass = 0; $pass -lt 2; $pass++) { $script:testView.Measure([System.Windows.Size]::new($w, 700)); $script:testView.Arrange([System.Windows.Rect]::new(0, 0, $w, 700)); $script:testView.UpdateLayout() } }
             $script:testResize = { param($winWidth) & $script:testShell { param($x) $script:window = [pscustomobject]@{ ActualWidth = $x; Width = $x } } $winWidth; if ($script:testPanel) { & $script:testShell { param($p) Update-WtSidePanel $p } $script:testPanel } }
             & $script:testResize 1024; & $script:testLay 968
-            @{ Setting = [bool](Get-WtSetting 'workflows.sidebar.collapsed'); Side = (& $script:testColumn 2); Center = (& $script:testColumn 1); Rail = "$($script:testPanel.Rail.Visibility)" }
+            @{ Setting = [bool](Get-WtSetting 'workflows.sidebar.collapsed'); Side = (& $script:testColumn 1); Center = (& $script:testColumn 0); Rail = "$($script:testPanel.Rail.Visibility)" }
         } $view $shellMod
         Assert-WtTest 'WPF 업무 숨김 배치: 창 폭 1024면 설명은 레일 28로 시작하고 가운데 카드가 그만큼 넓다 (일정 · 근태와 같은 1200 기준, 설정은 그대로)' (
-            -not $narrow.Setting -and $narrow.Side -eq 28 -and $narrow.Rail -eq 'Visible' -and $narrow.Center -ge 968 - 240 - 36 - 1) ($narrow | ConvertTo-Json -Compress)
+            -not $narrow.Setting -and $narrow.Side -eq 28 -and $narrow.Rail -eq 'Visible' -and $narrow.Center -ge 968 - 248 - 36 - 1) ($narrow | ConvertTo-Json -Compress)
         $overlay = & $mod {
             $panel = $script:testPanel
             $panel.Open.RaiseEvent([System.Windows.RoutedEventArgs]::new([System.Windows.Controls.Button]::ClickEvent)); & $script:testLay 968
-            $r = @{ Over = "$($panel.Expanded.Visibility)"; OverWidth = $panel.Expanded.ActualWidth; OverBorder = $panel.Expanded.BorderThickness.Left; OverCenter = (& $script:testColumn 1)
+            $r = @{ Over = "$($panel.Expanded.Visibility)"; OverWidth = $panel.Expanded.ActualWidth; OverBorder = $panel.Expanded.BorderThickness.Left; OverCenter = (& $script:testColumn 0)
                 OverLeft = $panel.Expanded.TranslatePoint([System.Windows.Point]::new(0, 0), $script:ui.PageGrid).X
                 CenterRight = $script:ui.Center.TranslatePoint([System.Windows.Point]::new($script:ui.Center.ActualWidth, 0), $script:ui.PageGrid).X }
             & $script:testResize 1280; & $script:testLay 1224
-            $r.Wide = (& $script:testColumn 2); $r.WideBorder = $panel.Expanded.BorderThickness.Left; $r.WideCenter = (& $script:testColumn 1)
+            $r.Wide = (& $script:testColumn 1); $r.WideBorder = $panel.Expanded.BorderThickness.Left; $r.WideCenter = (& $script:testColumn 0)
             $r
         }
     } finally { & $shellMod { param($w) $script:window = $w } $savedWindow }
     Assert-WtTest 'WPF 업무: 좁은 창에서 펼치면 가운데 위에 겹쳐 열고(폭 280 · 선 1 · 가운데 폭 그대로), 넓히면 펼친 칸 280으로 돌아온다' (
         $overlay.Over -eq 'Visible' -and $overlay.OverWidth -eq 280 -and $overlay.OverBorder -eq 1 -and $overlay.OverLeft -lt $overlay.CenterRight -and $overlay.OverCenter -eq $narrow.Center -and
-        $overlay.Wide -eq 280 -and $overlay.WideBorder -eq 0 -and $overlay.WideCenter -ge 1224 - 240 - 288 - 1) ($overlay | ConvertTo-Json -Compress)
+        $overlay.Wide -eq 280 -and $overlay.WideBorder -eq 0 -and $overlay.WideCenter -ge 1224 - 248 - 288 - 1) ($overlay | ConvertTo-Json -Compress)
     $broken = New-WtFlow '망가진 업무' (Join-Path $scriptsRoot 'Bad-Syntax.ps1') @{ X = '1' } 'app'
     Save-WtFlows (@(Get-WtFlows) + [pscustomobject]$broken)
     & $mod { param($id) $script:pendingFlow = $id; Update-WtFlowsView } $broken.id
@@ -954,7 +992,7 @@ param(
         $tcs.SetResult([System.IO.File]::ReadAllText($editScript))
         Start-Sleep -Milliseconds 200; Update-WtWork
         $center = & $mod { @{ Info = [bool]$script:info; Title = $script:ui.Title.Text; Fields = @($script:fields).Count } }
-        Assert-WtTest '업무 안정성: 읽는 동안 업무를 지우면 늦게 온 결과가 가운데를 다시 채우지 않는다' (-not $center.Info -and $center.Title -eq '업무' -and $center.Fields -eq 0) ($center | ConvertTo-Json -Compress)
+        Assert-WtTest '업무 안정성: 읽는 동안 업무를 지우면 늦게 온 결과가 가운데를 다시 채우지 않는다' (-not $center.Info -and $center.Title -eq '스크립트' -and $center.Fields -eq 0) ($center | ConvertTo-Json -Compress)
     } finally {
         [AppDomain]::CurrentDomain.SetData('WtTestRead', $null)
         & $mod { param($s) $script:readCall = $s.Read; $script:readWaitMs = $s.Wait } $savedRead

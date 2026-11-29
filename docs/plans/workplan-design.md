@@ -67,7 +67,7 @@ addons/workflows/
     fixtures/           고정 시험 자료
 ```
 
-- 모듈은 코어의 `Register-WtPart -Parent 'workflows' -Id … -Title … -Icon … -Order … -NewList … -NewView …`로 스스로 등록합니다. 앱은 `addons` 아래를 전체 경로 순서로 불러서 `workplan\`이 `Workflows.psm1`보다 먼저 불립니다. 그래서 등록 함수를 코어에 둡니다.
+- 모듈은 코어의 `Register-WtPart -Parent 'workflows' -Id … -Title … -Icon … -Order … -NewList … -NewView …`로 스스로 등록합니다. 앱은 `addons` 아래를 전체 경로 순서로 불러서 `scripts\`는 `Workflows.psm1`보다 먼저, `workplan\`은 나중에 불립니다. 그래서 등록 함수를 코어에 두고 어느 쪽이든 받습니다. 받는 것 전체는 [WPF README](../../apps/WorkTool/wpf/README.md#탭애드온-더하기--빼기)의 「탭 안 모듈」에 있습니다.
 - 업무 탭 틀은 등록된 모듈 목록만 그리고 모듈 이름을 모릅니다. 모듈끼리 서로 부르지 않습니다.
 
 | 하는 일 | 고치는 코드 | 업무 PC로 옮길 것 |

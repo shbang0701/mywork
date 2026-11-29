@@ -837,7 +837,7 @@ function New-WtKeySection([string]$Text, [switch]$Topic) {
 # 예전에는 한 목록에 「탭: 설명」으로 이어 붙여 메모 것만 스무 줄이 넘었다(11-24 승호: 많으면 주제를 나눠야)
 function Get-WtShortcutGroups {
     foreach ($a in @(Get-WtAddon)) {
-        $rows = @(foreach ($s in @($a.Shortcuts)) {
+        $rows = @(foreach ($s in @(Get-WtAddonShortcuts $a)) {
                 if (@($s).Count -lt 2) { continue }
                 [pscustomobject]@{ Key = [string]$s[0]; What = [string]$s[1]; Topic = $(if (@($s).Count -gt 2) { [string]$s[2] } else { '' }) }
             })
@@ -943,7 +943,7 @@ function New-WtHelpPage {
     foreach ($a in @(Get-WtAddon)) {
         $section = New-WtStack Vertical 8
         [void](Add-WtChild $section (New-WtCardHeader $a.Title))
-        foreach ($line in @($a.Help)) { [void](Add-WtChild $section (New-WtText $line 'T.Body')) }
+        foreach ($line in @(Get-WtAddonHelp $a)) { [void](Add-WtChild $section (New-WtText $line 'T.Body')) }
         if ($a.HelpCard) {
             try {
                 foreach ($el in @(& $a.HelpCard)) { if ($el -is [System.Windows.UIElement]) { [void](Add-WtChild $section $el) } }

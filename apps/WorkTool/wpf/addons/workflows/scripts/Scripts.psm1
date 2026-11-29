@@ -1,11 +1,12 @@
-# 업무 탭: 스크립트 폴더의 PowerShell 스크립트를 폼으로 실행하고 기록한다. 설계는 docs/plans/workflows-design.md
+# 업무 탭의 스크립트 모듈: 스크립트 폴더의 PowerShell 스크립트를 폼으로 실행하고 기록한다. 설계는 docs/plans/workflows-design.md
+# 왼쪽 카드 · 모듈 줄은 업무 탭의 틀(Workflows.psm1)이 그리고, 이 모듈은 목록(New-WtFlowsList)과 화면(New-WtFlowsView)을 준다.
 # - 스크립트는 실행하지 않고 구문만 읽어서 목록 · 폼을 만든다 (Read-WtFlowScript). param 하나 = 폼 칸 하나.
 # - 실행은 별도 pwsh 프로세스로 한다. 앱 안: 창 없이 출력을 받아 보여 줌 · 콘솔 창: 보이는 창에서 -NoExit.
 #   출력은 화면 밖 작업이 퍼 와서 큐에 넣고, UI 타이머는 큐에 쌓인 것만 꺼낸다.
 # - 스크립트 폴더 · 파일은 공유 폴더일 수 있어서 찾기 · 읽기 · 프로세스 시작은 화면 밖(core\Work.psm1)에서 하고 잠깐만 기다린다.
 # - 저장소 workflows.json(저장한 업무) · workflow-runs.json(실행 기록, 최근 100건). 설정 workflows.roots(더한 스크립트 폴더)
 #   · workflows.hiddenRoots(목록에서 뺀 기본 폴더). 기본 폴더는 데이터 폴더의 scripts와 앱 옆 scripts (Get-WtFlowDefaultRoots)
-# 단축키(업무 화면 안): F5 스크립트 목록 새로 고침
+# 단축키(이 모듈이 골라져 있을 때): F5 스크립트 목록 새로 고침
 
 $ErrorActionPreference = 'Stop'
 
@@ -15,6 +16,7 @@ $script:tailLines = 40       # 기록에 남기는 출력 줄 수
 $script:maxLines = 2000      # 화면에 두는 출력 줄 수 (오래된 줄부터 버림)
 $script:maxScripts = 1000    # 스크립트 폴더 하나에서 찾는 파일 수
 $script:ui = @{}
+$script:listUi = @{}         # 목록 쪽 요소 (New-WtFlowsList). 화면까지 만들면 $script:ui에 합친다
 $script:info = $null         # 고른 스크립트를 읽은 것
 $script:flow = $null         # 고른 업무 (스크립트를 고른 것이면 $null)
 $script:fields = @()         # 폼 칸: @{ Field; Input; Error }
@@ -1068,7 +1070,7 @@ function Update-WtFlowCenter([switch]$Reuse) {
     $script:fields = @()
     $hasRoots = (Get-WtFlowRoots).Count -gt 0
     if (-not $script:info) {
-        $u.Title.Text = '업무'
+        $u.Title.Text = '스크립트'
         $u.Sub.Text = if ($hasRoots -or $hasFlows) { '왼쪽에서 스크립트나 저장한 업무를 고르세요.' } else { '스크립트 폴더를 더하면 그 안의 스크립트를 폼으로 실행합니다.' }
         Set-WtResource $u.Sub 'Foreground' 'B.SubText'
         $u.Title.ToolTip = $null
@@ -1685,39 +1687,29 @@ function Show-WtFlowRecordTail($Record) {
 
 # ---- 화면 만들기 --------------------------------------------------------------------------------
 
-function New-WtFlowsView {
+# 왼쪽 카드의 목록: 머리(이름 · 폴더 추가) / 저장한 업무 + 스크립트 폴더 / 목록에서 빼기. 틀이 이것 다음에 New-WtFlowsView를 부른다
+function New-WtFlowsList {
     $script:treeKey = $null; $script:centerKey = $null
     $script:helpKey = $null; $script:helpList = $null
     if ($script:timer) { $script:timer.Stop() }
     $script:ui = @{}
-    $page = New-WtPage -Fill
-    $add = New-WtButton '폴더 추가' -Icon 0xE710 -ToolTip '실행할 스크립트가 있는 폴더 추가'
-    $add.Add_Click({ Add-WtFlowRoot })
-    $header = New-WtPageHeader '업무' '' $add
-    [System.Windows.Controls.DockPanel]::SetDock($header, 'Top')
-    [void]$page.Panel.Children.Add($header)
-
-    $grid = [System.Windows.Controls.Grid]::new()
-    $c1 = [System.Windows.Controls.ColumnDefinition]::new(); $c1.Width = [System.Windows.GridLength]::new(240)
-    $c2 = [System.Windows.Controls.ColumnDefinition]::new(); $c2.Width = [System.Windows.GridLength]::new(1, 'Star'); $c2.MinWidth = 360
-    $c3 = [System.Windows.Controls.ColumnDefinition]::new(); $c3.Width = [System.Windows.GridLength]::Auto   # 공용 보조 칸이 폭(280 · 레일 28)을 정한다
-    foreach ($c in @($c1, $c2, $c3)) { $grid.ColumnDefinitions.Add($c) }
-
-    # 왼쪽: 저장한 업무 + 스크립트 폴더
-    $left = New-WtCard
-    $left.Padding = [System.Windows.Thickness]::new(12)
-    $left.Margin = [System.Windows.Thickness]::new(0, 0, 8, 0)
     $ldock = [System.Windows.Controls.DockPanel]::new()
+    $add = New-WtButton '' -Kind Icon -Icon 0xE710 -ToolTip '폴더 추가'
+    [System.Windows.Automation.AutomationProperties]::SetName($add, '폴더 추가')
+    $add.Add_Click({ Add-WtFlowRoot })
+    $head = (New-WtPartListHead '스크립트' $add).Root
+    [System.Windows.Controls.DockPanel]::SetDock($head, 'Top')
+    [void]$ldock.Children.Add($head)
     $remove = New-WtButton '목록에서 빼기' -Kind Link -Icon 0xE738
+    Set-WtStyle $remove 'Part.ListFoot'
     $remove.ToolTip = '고른 스크립트 폴더를 목록에서 뺍니다 (폴더와 파일은 그대로)'
     [System.Windows.Controls.ToolTipService]::SetShowOnDisabled($remove, $true)
-    $remove.HorizontalAlignment = 'Left'
     $remove.IsEnabled = $false
     $remove.Add_Click({ Remove-WtFlowRoot })
     [System.Windows.Controls.DockPanel]::SetDock($remove, 'Bottom')
     [void]$ldock.Children.Add($remove)
     $tree = [System.Windows.Controls.TreeView]::new()
-    Set-WtStyle $tree 'Tree'
+    Set-WtStyle $tree 'Part.Tree'
     $tree.ContextMenu = New-WtHomePinContextMenu
     $homePin = [System.Windows.Controls.MenuItem]::new(); $homePin.Header = '홈에 고정'
     [void]$tree.ContextMenu.Items.Add($homePin)
@@ -1741,9 +1733,16 @@ function New-WtFlowsView {
             try { Select-WtFlowNode $node.Tag } catch { Show-WtError $_ '업무 고르기' }
         })
     [void]$ldock.Children.Add($tree)
-    $left.Child = $ldock
-    [System.Windows.Controls.Grid]::SetColumn($left, 0)
-    [void]$grid.Children.Add($left)
+    $script:listUi = @{ Tree = $tree; RemoveRoot = $remove }
+    $ldock
+}
+
+# 목록 오른쪽: 가운데 카드 + 설명. 목록(New-WtFlowsList)을 만든 다음에 부른다
+function New-WtFlowsView {
+    $grid = [System.Windows.Controls.Grid]::new()
+    $c1 = [System.Windows.Controls.ColumnDefinition]::new(); $c1.Width = [System.Windows.GridLength]::new(1, 'Star'); $c1.MinWidth = 360
+    $c2 = [System.Windows.Controls.ColumnDefinition]::new(); $c2.Width = [System.Windows.GridLength]::Auto   # 공용 보조 칸이 폭(280 · 레일 28)을 정한다
+    foreach ($c in @($c1, $c2)) { $grid.ColumnDefinitions.Add($c) }
 
     # 가운데: 제목 · 업무 저장 / 폼 / 실행 명령 / 결과 / 알림 / 출력
     $center = New-WtCard
@@ -1772,7 +1771,7 @@ function New-WtFlowsView {
     [void]$head.Children.Add($headActions)
     $titleStack = New-WtStack Vertical 4
     $titleStack.Margin = [System.Windows.Thickness]::new(0, 0, 12, 0)
-    $title = New-WtText '업무' 'T.H2'
+    $title = New-WtText '스크립트' 'T.H2'
     $title.TextWrapping = 'NoWrap'   # 길면 줄을 바꾸지 않고 …로 줄인다 (전체 경로는 마우스를 올리면 보인다)
     $title.TextTrimming = 'CharacterEllipsis'
     $sub = New-WtText '' 'T.Sub'
@@ -1877,7 +1876,7 @@ function New-WtFlowsView {
     # 폼 최대 높이는 가운데 높이나 다른 줄(제목 · 명령 · 결과 · 알림)의 높이, 폼 칸 전체 높이가 바뀔 때마다 다시 잰다
     foreach ($x in @($cgrid, $head, $commands, $statusStack, $noteRow, $form)) { $x.Add_SizeChanged({ Update-WtFlowFormHeight }) }
     $center.Child = $cgrid
-    [System.Windows.Controls.Grid]::SetColumn($center, 1)
+    [System.Windows.Controls.Grid]::SetColumn($center, 0)
     [void]$grid.Children.Add($center)
 
     # 오른쪽: 설명 · 최근 실행. 일정 · 근태 · 메모와 같은 공용 보조 칸이다(디자인 6절): 머리 왼쪽 접기 단추, 접으면 폭 28 레일,
@@ -1891,18 +1890,11 @@ function New-WtFlowsView {
     Set-WtStyle $helpPanel 'Workflows.HelpBody'
     $helpScroll.Content = $helpPanel
     $helpSide = New-WtSidePanel -Content $helpScroll -Side Right -Key 'workflows.sidebar.collapsed' -Title '설명' -Width 280
-    [System.Windows.Controls.Grid]::SetColumn($helpSide, 2)
+    [System.Windows.Controls.Grid]::SetColumn($helpSide, 1)
     [void]$grid.Children.Add($helpSide)
-    [void]$page.Panel.Children.Add($grid)
 
-    # 업무 화면 안 단축키
-    $page.Root.Add_PreviewKeyDown({
-            param($s, $e)
-            if ($e.Key -eq 'F5') { Update-WtFlowTree; Set-WtFlowNote '스크립트 목록을 새로 읽었습니다.'; $e.Handled = $true }
-        })
-
-    $script:ui = @{
-        Tree = $tree; RemoveRoot = $remove; Title = $title; Sub = $sub; Repick = $repick
+    $script:ui = $script:listUi + @{
+        Title = $title; Sub = $sub; Repick = $repick
         Form = $form; FormScroll = $formScroll; CenterGrid = $cgrid; Empty = $empty; Commands = $commands; ModeButtons = @($mode.Child.Children)
         SaveFlow = $saveFlow; DeleteFlow = $deleteFlow; RunButton = $runButton; Preview = $preview; Cancel = $cancel
         Status = $statusStack; RunStatus = $runStatus; Elapsed = $elapsed; Busy = $busy; NoteRow = $noteRow; Note = $note; Undo = $undo
@@ -1912,12 +1904,20 @@ function New-WtFlowsView {
     # 화면을 새로 만들면 고른 것의 수명도 끝난다 (오는 중인 읽기 결과는 새 화면에 넣지 않는다)
     $script:selection = $null
     $script:readSeq++
-    $page.Root
+    $grid
 }
 
 function Update-WtFlowsView {
     Update-WtFlowTree
     Update-WtFlowCommands
+}
+
+# 이 모듈이 골라져 있을 때 누른 키 (틀이 부른다). 처리했으면 $true
+function Invoke-WtFlowKey($Key, $Modifiers) {
+    if ($Key -ne 'F5' -or ($Modifiers -band [System.Windows.Input.ModifierKeys]::Alt)) { return $false }
+    Update-WtFlowTree
+    Set-WtFlowNote '스크립트 목록을 새로 읽었습니다.'
+    $true
 }
 
 # 앱을 끄면 앱 안 실행은 멈춘다 (창 없는 프로세스를 남기지 않는다). 콘솔 창은 따로 도는 창이라 그대로 둔다
@@ -1943,11 +1943,14 @@ function Stop-WtFlows {
     $script:consoles.Clear()
 }
 
-Register-WtAddon -Id 'workflows' -Title '업무' -Icon 0xE756 -Group '작업' -Order 60 -WarmUp View `
+Register-WtPart -Parent 'workflows' -Id 'scripts' -Title '스크립트' -Icon 0xE756 -Order 50 `
+    -NewList { New-WtFlowsList } `
     -NewView { New-WtFlowsView } `
-    -Refresh { param($view) Update-WtFlowsView } `
+    -Refresh { Update-WtFlowsView } `
+    -KeyPrefix 'flow:', 'script:' `
     -OnOpen { param($OpenArgs) Open-WtFlowArgs $OpenArgs } `
     -ShortcutExists { param($Key) Test-WtFlowShortcut $Key } `
+    -PageKey { param($Key, $Modifiers) Invoke-WtFlowKey $Key $Modifiers } `
     -OnExit { Stop-WtFlows } `
     -Help @('PowerShell 스크립트를 입력 폼으로 실행합니다.', '입력값을 업무로 저장해 다시 씁니다.') `
     -Shortcuts (, @('F5', '스크립트 목록 새로 고침'))

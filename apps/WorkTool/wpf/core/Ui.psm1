@@ -981,6 +981,27 @@ $script:stylesXaml = @'
   </Style>
   <Style x:Key="Doc.Tree" TargetType="TreeView" BasedOn="{StaticResource Tree}"><Setter Property="Margin" Value="8,0,8,0"/></Style>
 
+  <!-- 탭 안 모듈(Register-WtPart)을 그리는 왼쪽 카드: 모듈 줄 → 구분선 → 고른 모듈의 목록(머리 40 · 트리 · 아래 줄). 왼쪽 시작은 카드 제목과 같은 12 -->
+  <Style x:Key="Part.Rows" TargetType="StackPanel"><Setter Property="Margin" Value="8,0,8,8"/></Style>
+  <Style x:Key="Part.Row" TargetType="RadioButton" BasedOn="{StaticResource Nav}">
+    <Setter Property="Height" Value="Auto"/>
+    <Setter Property="MinHeight" Value="{DynamicResource F.Height.Control}"/>
+    <Setter Property="Padding" Value="12,0"/>
+    <Style.Triggers>
+      <Trigger Property="IsMouseOver" Value="True"><Setter Property="Background" Value="{DynamicResource B.Fill.Hover.Surface}"/></Trigger>
+      <Trigger Property="IsPressed" Value="True"><Setter Property="Background" Value="{DynamicResource B.Fill.Pressed.Surface}"/></Trigger>
+      <Trigger Property="IsChecked" Value="True"><Setter Property="Background" Value="{DynamicResource B.Bg.Selected}"/><Setter Property="FontWeight" Value="{DynamicResource F.Body.Weight}"/></Trigger>
+    </Style.Triggers>
+  </Style>
+  <Style x:Key="Part.Divider" TargetType="Border">
+    <Setter Property="BorderBrush" Value="{DynamicResource B.Border.Muted}"/>
+    <Setter Property="BorderThickness" Value="0,1,0,0"/>
+    <Setter Property="Margin" Value="12,0,12,4"/>
+  </Style>
+  <Style x:Key="Part.ListHead" TargetType="DockPanel"><Setter Property="MinHeight" Value="{DynamicResource F.Height.PanelHeader}"/><Setter Property="Margin" Value="12,0,8,0"/></Style>
+  <Style x:Key="Part.Tree" TargetType="TreeView" BasedOn="{StaticResource Tree}"><Setter Property="Margin" Value="8,0,8,0"/></Style>
+  <Style x:Key="Part.ListFoot" TargetType="Button" BasedOn="{StaticResource Btn.Link}"><Setter Property="HorizontalAlignment" Value="Left"/><Setter Property="Margin" Value="8"/></Style>
+
   <!-- 체크 상자: 표의 선택 상자(Task.Check)와 같은 16 상자 + 오른쪽 글자. 글자를 눌러도 바뀐다 -->
   <Style x:Key="Check" TargetType="CheckBox">
     <Setter Property="FontFamily" Value="{DynamicResource Font.UI}"/>
@@ -2525,6 +2546,46 @@ function New-WtCardHeader([string]$Title, [string]$Count, [string]$LinkText, [st
     $g
 }
 
+# 탭 안 모듈(Register-WtPart)의 모듈 줄 하나: 아이콘 + 이름. 고른 줄은 선택 바탕 + 왼쪽 막대 (디자인 8절 업무)
+function New-WtPartRow([string]$Title, [int]$Icon) {
+    $row = [System.Windows.Controls.RadioButton]::new()
+    Set-WtStyle $row 'Part.Row'
+    $dock = [System.Windows.Controls.DockPanel]::new()
+    $glyph = New-WtIcon $Icon
+    Set-WtResource $glyph 'Foreground' 'B.Text.Secondary'
+    $glyph.Margin = [System.Windows.Thickness]::new(0, 0, 12, 0)
+    [System.Windows.Controls.DockPanel]::SetDock($glyph, 'Left')
+    $label = New-WtText $Title 'T.Body'
+    $label.TextWrapping = 'NoWrap'
+    $label.TextTrimming = 'CharacterEllipsis'
+    $label.VerticalAlignment = 'Center'
+    foreach ($x in @($glyph, $label)) { [void]$dock.Children.Add($x) }
+    $row.Content = $dock
+    [System.Windows.Automation.AutomationProperties]::SetName($row, $Title)
+    $row
+}
+
+# 모듈 목록의 맨 위 줄: 모듈 이름 + 개수(선택), 오른쪽에 단추들(선택). 개수는 돌려준 Count.Text로 바꾼다
+function New-WtPartListHead([string]$Title, [object[]]$Buttons = @(), [string]$Count = '') {
+    $root = [System.Windows.Controls.DockPanel]::new()
+    Set-WtStyle $root 'Part.ListHead'
+    foreach ($button in $Buttons) {
+        $button.VerticalAlignment = 'Center'
+        [System.Windows.Controls.DockPanel]::SetDock($button, 'Right')
+        [void]$root.Children.Add($button)
+    }
+    $label = New-WtText $Title 'T.H2'
+    $label.TextWrapping = 'NoWrap'
+    $label.TextTrimming = 'CharacterEllipsis'
+    $label.VerticalAlignment = 'Center'
+    $run = [System.Windows.Documents.Run]::new($(if ($Count) { "  $Count" } else { '' }))
+    $run.FontWeight = 'Normal'
+    $run.SetResourceReference([System.Windows.Documents.TextElement]::ForegroundProperty, 'B.Text.Tertiary')
+    $label.Inlines.Add($run)
+    [void]$root.Children.Add($label)
+    @{ Root = $root; Title = $label; Count = $run }
+}
+
 # 버튼. $Kind: Default · Primary · Danger · Icon · Link
 function New-WtButton([string]$Text, [string]$Kind = 'Default', [int]$Icon = 0, [string]$ToolTip) {
     $b = [System.Windows.Controls.Button]::new()
@@ -3225,7 +3286,7 @@ function Update-WtNavToolTipPlacement($Tip) {
     $Tip.VerticalOffset = ($button.ActualHeight - $Tip.ActualHeight) / 2
     if ($button.Parent) { $Tip.HorizontalOffset = $button.Parent.Margin.Right }
 }
-Export-ModuleMember -Function Set-WtNavToolTip
+Export-ModuleMember -Function Set-WtNavToolTip, New-WtPartRow, New-WtPartListHead
 
 function New-WtUtilityPageHeader([string]$Title) {
     $header = New-WtPageHeader $Title
