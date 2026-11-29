@@ -56,9 +56,8 @@ function New-WtPlanSide([hashtable]$On) {
             $y = $e.GetPosition($s).Y
             if (-not $script:side.Drag) {
                 if ([Math]::Abs($y - $press.At.Y) -lt 5) { return }
-                $script:side.Drag = @{ Id = $press.Item.Id; Edge = -1; Before = '' }
-                [void]$s.CaptureMouse()
-                Start-WtPlanOutlineScroll
+                Start-WtPlanOutlineDrag $press.Item.Id
+                if (-not $script:side.Drag) { return }
             }
             Move-WtPlanOutlineDrag $y
             $e.Handled = $true
@@ -147,6 +146,7 @@ function Add-WtPlanCheckRow($Issue, [string]$Place, [string]$Text, [bool]$Allow)
         $allowButton.Add_Click({ param($s, $e) Invoke-WtPlanSideOn 'Allow' @(, $s.Tag.Issue) })
         $button.ContextMenu = New-WtHomePinContextMenu
         [void]$button.ContextMenu.Items.Add((New-WtMenuItem '괜찮음' { param($v) Invoke-WtPlanSideOn 'Allow' @(, $v.Issue) } $entry))
+        $button.Add_ContextMenuOpening({ param($s, $e) Protect-WtPlanMenu $s.ContextMenu ($e.CursorLeft -ge 0) })
     } else { $allowButton.Visibility = 'Collapsed' }
     [void]$script:side.Checks.Children.Add($row)
     $script:side.Rows.Add($entry)
@@ -285,10 +285,10 @@ function Get-WtPlanOutlineItem($Source) {
 }
 function Invoke-WtPlanOutlineKey($Key, $SystemKey, $Modifiers) {
     $side = $script:side
+    if ($Key -eq 'System') { $Key = $SystemKey }
+    if ($side.Drag -and $Key -eq 'Escape') { $side.Drag = $null; $side.Line.Visibility = 'Collapsed'; if ($side.Timer) { $side.Timer.Stop() }; $side.List.ReleaseMouseCapture(); return $true }
     $item = $side.List.SelectedItem
     if (-not $item -or $item.IsHead) { return $false }
-    if ($Key -eq 'System') { $Key = $SystemKey }
-    if ($side.Drag -and $Key -eq 'Escape') { $side.List.ReleaseMouseCapture(); return $true }
     if ($Modifiers -eq [System.Windows.Input.ModifierKeys]::Alt -and $Key -in 'Up', 'Down') { if (-not $side.ReadOnly) { Invoke-WtPlanSideOn 'Act' 'shift', @($item.Id, $(if ($Key -eq 'Up') { -1 } else { 1 })); Set-WtPlanOutlineFocus $item.Id }; return $true }
     if ($Modifiers -ne [System.Windows.Input.ModifierKeys]::None) { return $false }
     if ($Key -eq 'Return') { Invoke-WtPlanSideOn 'Go' $item.Id; return $true }
@@ -345,6 +345,13 @@ function Stop-WtPlanOutlineDrag {
     if (-not $drag -or $drag.Edge -lt 0) { return }
     Invoke-WtPlanSideOn 'Act' 'moveBefore', @($drag.Id, $drag.Before)
 }
+# 마우스를 잡지 못하면 끌기를 시작하지 않는다(목록 밖에서 떼는 것을 모르게 된다)
+function Start-WtPlanOutlineDrag([string]$Id) {
+    if (-not (Set-WtPlanOutlineCapture)) { return }
+    $script:side.Drag = @{ Id = $Id; Edge = -1; Before = '' }
+    Start-WtPlanOutlineScroll
+}
+function Set-WtPlanOutlineCapture { $script:side.List.CaptureMouse() }
 # 목차의 위 · 아래 끝에 대고 있으면 천천히 스크롤한다
 function Start-WtPlanOutlineScroll {
     $side = $script:side

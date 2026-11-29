@@ -706,7 +706,7 @@ try {
     $retry = & $mod { Invoke-WtPlanKey ([System.Windows.Input.Key]::S) ([System.Windows.Input.ModifierKeys]::Control) }
     $okState = "$(Get-WtTestSaved $a.id | ForEach-Object { $_.fields.reason })|$(& $addon.SavePending)"; Wait-WtTestWrites; Sync-WtTestView
     Assert-WtTest 'WPF 저장 실패: 화면에 알리고 글은 남으며(떠나기 전 저장 확인은 실패), 다른 계획서에 다녀와도 남고, Ctrl+S로 다시 저장한다' (
-        $failState -ceq '저장하지 못했습니다|저장하지 못한 글|저장하지 못한 글|True' -and $pendingFail -is [hashtable] -and -not $pendingFail.Saved -and $pendingFail.Title -ceq '작업계획서' -and $moved -match '^나\|' -and $pendingAway -is [hashtable] -and
+        $failState -ceq '저장하지 못했습니다|저장하지 못한 글|저장하지 못한 글|True' -and $pendingFail -is [hashtable] -and -not $pendingFail.Saved -and $pendingFail.Title -ceq '작업계획서 「가」' -and $moved -match '^나\|' -and $pendingAway -is [hashtable] -and
         $backText -ceq '저장하지 못한 글|저장하지 못했습니다' -and $retry -and $okState -ceq '저장하지 못한 글|True') "$failState / $moved / $backText / $okState / $(& $mod { $script:saveError + [string]$script:held.Count + [string]$script:dirty })"
     # 저장 통로의 늦은 실패: 앱이 내용을 가지고 있고 화면에 보인다
     $storage = Get-Module Storage
@@ -949,15 +949,16 @@ try {
         $e.RoutedEvent = [System.Windows.Input.TextCompositionManager]::"${Name}Event"
         $b.RaiseEvent($e)
     }
-    # -Only: 입력기가 가져간 키만 온 때(글자를 넣는 KeyDown은 오지 않음). 아니면 이어지는 KeyDown까지
-    function Send-WtTestImeKey([string]$Key, [switch]$Only) {
+    # 입력기가 가져간 키. 글자를 넣는 KeyDown은 올리지 않는다: 그 길의 줄바꿈은 실제 키보드의 Ctrl · Shift를 타므로 Add-WtTestImeBreak로 따로 넣는다
+    function Send-WtTestImeKey([string]$Key) {
         $k = $hosts[$hosts.Count - 1]
         $e = [System.Windows.Input.KeyEventArgs]::new([System.Windows.Input.Keyboard]::PrimaryDevice, $k.Source, 0, [System.Windows.Input.Key]$Key)
         [void][System.Windows.Input.KeyEventArgs].GetMethod('MarkImeProcessed', [System.Reflection.BindingFlags]'NonPublic,Instance').Invoke($e, @())
         $e.RoutedEvent = [System.Windows.Input.Keyboard]::PreviewKeyDownEvent
-        if ($Only) { (Get-WtTestBox).RaiseEvent($e) } else { [void][System.Windows.Input.InputManager]::Current.ProcessInput($e) }
+        (Get-WtTestBox).RaiseEvent($e)
         $e.Handled
     }
+    function Add-WtTestImeBreak { $b = Get-WtTestBox; $i = $b.CaretIndex; $b.Select($i, 0); $b.SelectedText = "`r`n"; $b.Select($i + 2, 0) }   # 입력기가 확정 뒤에 이어 넣은 줄바꿈
     function Send-WtTestMenu($Element) {
         $e = [Activator]::CreateInstance([System.Windows.Controls.ContextMenuEventArgs], [System.Reflection.BindingFlags]'NonPublic,Instance', $null, [object[]]@($Element, $true, -1.0, -1.0), $null)
         $e.RoutedEvent = [System.Windows.Controls.ContextMenuService]::ContextMenuOpeningEvent
@@ -1219,11 +1220,12 @@ try {
 
     # @ 메뉴: 조합 중 Enter · Tab
     Reset-WtTestRest; $doc = Get-WtTestDoc
-    $composePick = @(foreach ($case in @('Return', $false), @('Return', $true), @('Tab', $true)) {
+    $composePick = @(foreach ($case in @('Return', $true), @('Return', $false), @('Tab', $false)) {
             [void](Open-WtTestCell 'b2c3/body'); $box = Get-WtTestBox; $box.CaretIndex = $box.Text.Length; Add-WtTestTyping ' @'
             Send-WtTestComposition 'PreviewTextInputStart'; Send-WtTestComposition 'PreviewTextInputUpdate' '패'; Add-WtTestTyping '패'
-            [void](Send-WtTestImeKey $case[0] -Only:$case[1])   # 이어진 KeyDown이 줄바꿈을 넣은 때 · 입력기가 가져가기만 한 때
+            [void](Send-WtTestImeKey $case[0])
             Send-WtTestComposition 'PreviewTextInput' '패'
+            if ($case[1]) { Add-WtTestImeBreak }   # 입력기가 줄바꿈을 넣은 때 · 가져가기만 한 때
             Sync-WtTestView 1
             ($box.Text -split "`r`n")[-1]
             Close-WtTestCell -Cancel
@@ -1231,18 +1233,18 @@ try {
     # 거른 것이 없으면 넣지 않고 글은 그대로
     [void](Open-WtTestCell 'b2c3/body'); $box = Get-WtTestBox; $box.CaretIndex = $box.Text.Length; Add-WtTestTyping ' @'
     Send-WtTestComposition 'PreviewTextInputStart'; Send-WtTestComposition 'PreviewTextInputUpdate' '쀍'; Add-WtTestTyping '쀍'
-    [void](Send-WtTestImeKey 'Return'); Send-WtTestComposition 'PreviewTextInput' '쀍'; Sync-WtTestView 1
-    $composeNone = "$(($box.Text -split "`r`n")[-1])|$($null -ne $doc.Edit)"
+    [void](Send-WtTestImeKey 'Return'); Send-WtTestComposition 'PreviewTextInput' '쀍'; Add-WtTestImeBreak; Sync-WtTestView 1
+    $composeNone = "$(($box.Text -split "`r`n" | Select-Object -Last 2) -join '/')|$($null -ne $doc.Edit)"
     Close-WtTestCell -Cancel
     # 실제 Enter가 따로 온 때: 한 번만 넣는다
     [void](Open-WtTestCell 'b2c3/body'); $box = Get-WtTestBox; $box.CaretIndex = $box.Text.Length; Add-WtTestTyping ' @'
     Send-WtTestComposition 'PreviewTextInputStart'; Send-WtTestComposition 'PreviewTextInputUpdate' '패'; Add-WtTestTyping '패'
-    [void](Send-WtTestImeKey 'Return' -Only); Send-WtTestComposition 'PreviewTextInput' '패'
+    [void](Send-WtTestImeKey 'Return'); Send-WtTestComposition 'PreviewTextInput' '패'
     $real = Send-WtTestKey 'Return'; Sync-WtTestView 1
     $composeReal = "$real|$(($box.Text -split "`r`n")[-1])"
     Close-WtTestCell -Cancel
-    Assert-WtTest 'WPF @ 메뉴: 조합 중 Enter · Tab은 확정된 글로 거른 뒤 고른 것을 넣고, 거른 것이 없으면 글을 그대로 두며, 실제 키가 따로 와도 한 번만 넣는다' (
-        $composePick -ceq '비정상 시 {1단계} 복구 {3단계}|비정상 시 {1단계} 복구 {3단계}|비정상 시 {1단계} 복구 {3단계}' -and $composeNone -ceq '비정상 시 {1단계} 복구 @쀍|True' -and $composeReal -ceq 'True|비정상 시 {1단계} 복구 {3단계}') "$composePick / $composeNone / $composeReal"
+    Assert-WtTest 'WPF @ 메뉴: 조합 중 Enter · Tab은 확정된 글로 거른 뒤 고른 것을 넣고, 거른 것이 없으면 글을 그대로(줄바꿈도) 두며, 실제 키가 따로 와도 한 번만 넣는다' (
+        $composePick -ceq '비정상 시 {1단계} 복구 {3단계}|비정상 시 {1단계} 복구 {3단계}|비정상 시 {1단계} 복구 {3단계}' -and $composeNone -ceq '비정상 시 {1단계} 복구 @쀍/|True' -and $composeReal -ceq 'True|비정상 시 {1단계} 복구 {3단계}') "$composePick / $composeNone / $composeReal"
 
     # 조합 취소로 조합 표시가 남는 것
     [void](Open-WtTestCell 'impact'); $box = Get-WtTestBox; $box.Text = ''; Add-WtTestTyping '@'
@@ -1468,6 +1470,284 @@ try {
     $empty30 = (Add-WtWorkplanStep (New-WtTestPlan '빈' $null) 0).Plan.steps[0].who
     Assert-WtTest 'WPF 단계 추가: 열린 칸의 단계 · 고른 단계 바로 아래, 없으면 맨 뒤에 넣고, 담당은 바로 위 단계를 따른다(맨 위면 빈 글)' (
         $add1 -ceq '1|백업 담당/둘째|4' -and $add2 -ceq '3' -and $add3 -ceq '5|6|맨 뒤에 단계 추가|고른 단계 아래에 단계 추가' -and $empty30 -ceq '' -and (Add-WtWorkplanStep (Get-WtTestRestPlan) 0).Plan.steps[0].who -ceq '') "$add1 / $add2 / $add3"
+    # ---- 작업 일자 칸을 연 채 떠나기 · 저장하지 못한 계획서 · 자정 · 그 밖의 열린 칸 ------------------------------
+    # 창이 뒤로 감(포커스가 아무 데도 없음). -Old: 친 지 1초가 지난 것으로
+    function Invoke-WtTestBehind([switch]$Old) { if ($Old -and (Get-WtTestDoc).Edit) { (Get-WtTestDoc).Edit.TypedAt = [Environment]::TickCount64 - 1500 }; [System.Windows.Input.Keyboard]::ClearFocus(); Sync-WtTestView 1 }
+    function Set-WtTestToday([datetime]$Day) { foreach ($m in $mod, $docMod) { & $m { param($d) $script:testToday = $d } $Day } }
+
+    # 못 읽은 작업 일자 글과 다른 칸의 Esc
+    Reset-WtTestRest; $doc = Get-WtTestDoc
+    Set-WtTestCell 'date' '12/45'
+    [void](Open-WtTestCell 'title'); (Get-WtTestBox).Text = '버릴 제목'; [void](Send-WtTestKey 'Escape')
+    $escOther = "$(& $addon.ConfirmExit.Pending)|$($doc.Cells['date'].Date.Text.Text)"
+    [void](Open-WtTestCell 'date'); $escOther += "|$((Get-WtTestBox).Text)"; [void](Send-WtTestKey 'Escape')
+    $escOther += "|$(& $addon.ConfirmExit.Pending)|$($doc.Cells['date'].Date.Text.Text)"
+    Assert-WtTest 'WPF 작업 일자: 다른 칸의 Esc는 못 읽은 작업 일자 글을 지우지 않고, 작업 일자 칸의 Esc만 지운다' ($escOther -ceq 'True|12/45|12/45|False|2026-12-04 (금)') $escOther
+
+    # 작업 일자 칸을 연 채 떠나기
+    Reset-WtTestRest; $doc = Get-WtTestDoc
+    [void](Open-WtTestCell 'date'); (Get-WtTestBox).Text = '2026-12-25'
+    $typing = Get-WtTestStatus; Wait-WtTestRest; $typing += "|$(Get-WtTestSettled)"
+    $k = $hosts[$hosts.Count - 1]; $k.Root.Visibility = 'Collapsed'; Sync-WtTestView 1; $k.Root.Visibility = 'Visible'; Sync-WtTestView 1
+    $hide = "$(Get-WtTestStored 'date')|$($null -eq $doc.Edit)|$(Get-WtTestSettled)|$((Get-WtTestCellText 'a1b2/body').Contains('20261225'))|$(@(& $mod { $script:rows } | Where-Object Id -CEQ $rest.id)[0].Sub)"
+    Invoke-WtTestUndo; $hide += "|$(Get-WtTestStored 'date')"
+    [void](Open-WtTestCell 'date'); (Get-WtTestBox).Text = '모레'
+    $k.Root.Visibility = 'Collapsed'; Sync-WtTestView 1; $k.Root.Visibility = 'Visible'; Sync-WtTestView 1
+    $hideBad = "$(Get-WtTestStored 'date')|$($doc.Cells['date'].Date.Text.Text)|$(& $addon.ConfirmExit.Pending)"
+    [void](Open-WtTestCell 'date'); [void](Send-WtTestKey 'Escape')
+    Assert-WtTest 'WPF 작업 일자: 치는 동안은 저장 안 됨, 화면이 숨으면(트레이 · 탭 · 모듈) 읽히는 날짜는 닫아 저장하고 못 읽는 글은 남기며 실행 취소할 수 있다' (
+        $typing -ceq '저장 안 됨|저장 안 됨' -and $hide -ceq '2026-12-25|True|저장됨|True|12월 25일 (금) · 26일 뒤|2026-12-04' -and $hideBad -ceq '2026-12-04|모레|True') "$typing / $hide / $hideBad"
+    $behind = @(foreach ($text in '2026-12-11', '2026-12-3', '12/1', '12/4', '1219', '모레') {
+            & $mod { $script:undo.Clear(); $script:redo.Clear() }
+            [void](Open-WtTestCell 'date'); (Get-WtTestBox).Text = $text
+            Invoke-WtTestBehind; $soon = Get-WtTestStored 'date'
+            Invoke-WtTestBehind -Old; & $docMod { Invoke-WtPlanBoxLeave $script:doc.Edit $null }
+            $late = "$soon>$(Get-WtTestStored 'date')|$($null -ne $doc.Edit)"
+            # 돌아와 Esc: 저장한 날짜로 닫히고 실행 취소로 앞 날짜. 저장하지 않은 것은 Esc가 버리고 실행 취소로 되찾는다
+            [void](Get-WtTestBox).Focus(); [void](Send-WtTestKey 'Escape')
+            "$text=$late>$(Get-WtTestStored 'date')"
+            Invoke-WtTestUndo; if ((Get-WtTestPlan).date -cne '2026-12-04') { '되돌리면 친 글' }
+            if ((Get-WtTestPlan).date -cne '2026-12-04') { Set-WtTestCell 'date' '2026-12-04' }
+        }) -join ' '
+    Assert-WtTest 'WPF 작업 일자: 창이 뒤로 가면 열어 둔 채, 다 친 날짜만 1초 뒤 저장하고(더 이어 칠 수 있는 12/1 · 2026-12-3은 저장 안 함) 실행 취소로 되돌린다' (
+        $behind -ceq '2026-12-11=2026-12-04>2026-12-11|True>2026-12-11 2026-12-3=2026-12-04>2026-12-04|True>2026-12-04 되돌리면 친 글 12/1=2026-12-04>2026-12-04|True>2026-12-04 되돌리면 친 글 12/4=2026-12-04>2026-12-04|True>2026-12-04 1219=2026-12-04>2026-12-19|True>2026-12-19 모레=2026-12-04>2026-12-04|True>2026-12-04') $behind
+    # 1초 전에 뒤로 가도 남은 시간이 지나면 저장한다(타이머). 앞에 있는 동안은 저장하지 않는다
+    [void](Open-WtTestCell 'date'); (Get-WtTestBox).Text = '2026-12-18'; Invoke-WtTestBehind
+    $doc.Edit.TypedAt = [Environment]::TickCount64 - 1500; Wait-WtTestRest @('Save')
+    $timerDate = "$(Get-WtTestStored 'date')|$($null -ne $doc.Edit)"
+    [void](Get-WtTestBox).Focus(); (Get-WtTestBox).Text = '2026-12-19'; $doc.Edit.TypedAt = [Environment]::TickCount64 - 1500; Wait-WtTestRest
+    $timerDate += "|$(Get-WtTestStored 'date')"
+    [void](Send-WtTestKey 'Return'); $timerDate += "|$(Get-WtTestStored 'date')"
+    Invoke-WtTestUndo; $timerDate += "|$(Get-WtTestStored 'date')"; Invoke-WtTestUndo; $timerDate += "|$(Get-WtTestStored 'date')"
+    Assert-WtTest 'WPF 작업 일자: 뒤로 간 뒤 1초가 지나면 저장하고, 앞에 있는 동안은 닫을 때까지 저장하지 않으며, 저장한 것마다 실행 취소 한 단위다' ($timerDate -ceq '2026-12-18|True|2026-12-18|2026-12-19|2026-12-18|2026-12-04') $timerDate
+
+    # 자정 · 절전
+    Reset-WtTestRest; $doc = Get-WtTestDoc
+    Set-WtTestToday ([datetime]'2026-12-31')
+    [void](Open-WtTestCell 'date'); (Get-WtTestBox).Text = '12/31'
+    $night = "$($doc.Edit.Weekday.Text)|$($doc.Edit.Error.Text)"
+    Set-WtTestToday ([datetime]'2027-01-01'); & $mod { Update-WtPlanDay }
+    $night += "|$($doc.Edit.Weekday.Text)|$($doc.Edit.Error.Text)"
+    [void](Send-WtTestKey 'Return'); $night += "|$(Get-WtTestStored 'date')"
+    Set-WtTestToday $today; & $mod { Update-WtPlanDay }
+    Assert-WtTest 'WPF 작업 일자: 자정을 넘기면 열린 칸의 오류도 다시 보이고, 해 없이 친 날짜는 칠 때의 해로 저장한다' ($night -ceq '(목)||(목)|1일 지난 날짜입니다.|2026-12-31') $night
+
+    # 저장 실패 때 탭 진입
+    Reset-WtTestRest; $doc = Get-WtTestDoc
+    & $mod { $script:testFail = $true; $script:testSaves = 0; function script:Save-WtWorkplan { $script:testSaves++; if ($script:testFail) { throw '가짜 저장 실패' }; WorkplanData\Save-WtWorkplan @args } }
+    Set-WtTestCell 'reason' '실패한 글'
+    & $mod { param($id) Open-WtPlanItem $id } $other.id; Sync-WtTestView; Set-WtTestCell 'reason' '여기도 실패'
+    & $mod { $script:testSaves = 0; Update-WtPlanView }
+    $tries = & $mod { $script:testSaves }
+    & $mod { $script:testFail = $false; $script:testSaves = 0; Update-WtPlanView }
+    $okTries = "$(& $mod { $script:testSaves })|$(Get-WtTestStored 'reason')|$(Get-WtTestStored 'reason' $other.id)|$(& $mod { $script:held.Count })"
+    Assert-WtTest 'WPF 저장 실패: 탭에 들어올 때 한 번만 다시 저장해 보고, 되면 들고 있던 것도 저장한다' ($tries -eq 1 -and $okTries -ceq '2|실패한 글|여기도 실패|0') "$tries / $okTries"
+
+    # 보류한 계획서를 다시 열기
+    Reset-WtTestRest; $doc = Get-WtTestDoc
+    & $mod { $script:testFail = $true }
+    Set-WtTestCell 'reason' '보류한 이유'
+    & $mod { param($id) Open-WtPlanItem $id } $other.id; Sync-WtTestView
+    & $mod { $script:testFail = $false }
+    Edit-WtTestFile { param($items) foreach ($x in $items) { if ($x.id -ceq $rest.id) { $x.fields.impact = '바깥 글' }; $x } }
+    Set-WtTestCell 'reason' 'B를 고침'
+    & $mod { param($id) Open-WtPlanItem $id } $rest.id; Sync-WtTestView
+    $heldOpen = "$(Get-WtTestCellText 'reason')|$(Get-WtTestCellText 'impact')"
+    [void](& $mod { Invoke-WtPlanKey ([System.Windows.Input.Key]::S) ([System.Windows.Input.ModifierKeys]::Control) })
+    $heldOpen += "|$(Get-WtTestStored 'reason')|$(Get-WtTestStored 'impact')"
+    Assert-WtTest 'WPF 저장 실패: 들고 있던 계획서를 다시 열면 그사이 바깥에서 바뀐 칸과 합친다' ($heldOpen -ceq '보류한 이유|바깥 글|보류한 이유|바깥 글') $heldOpen
+
+    # 보류한 계획서가 바깥에서 없어짐 · 읽기 전용이 됨
+    Reset-WtTestRest; $doc = Get-WtTestDoc
+    $markDeleted = { param($items) foreach ($x in $items) { if ($x.id -ceq $rest.id) { $x | Add-Member -NotePropertyName deleted -NotePropertyValue '2026-11-29T10:00:00+09:00' -Force }; $x } }
+    & $mod { $script:testFail = $true }
+    Set-WtTestCell 'reason' '보류한 이유'
+    & $mod { param($id) Open-WtPlanItem $id } $other.id; Sync-WtTestView
+    Edit-WtTestFile $markDeleted
+    & $mod { Update-WtPlanView }; Sync-WtTestView 1
+    $gone = "$(Get-WtTestRowsText)"
+    $ask = & $addon.SavePending
+    $goneAsk = "$($ask.Saved)|$($ask.Title)"
+    & $mod { param($id) Open-WtPlanItem $id } $rest.id; Sync-WtTestView
+    $goneOpen = "$((Get-WtTestPlan).title)|$(Get-WtTestCellText 'reason')|$(Open-WtTestCell 'reason')|$((Get-WtTestBox).Text)|$(Get-WtTestStatus)"
+    Close-WtTestCell
+    & $mod { param($id) Open-WtPlanItem $id } $other.id; Sync-WtTestView   # 다녀와도 목록에 있다
+    $gone2 = @(& $mod { $script:rows } | Where-Object Id -CEQ $rest.id).Count
+    & $mod { $script:testFail = $false }
+    [void](& $mod { Invoke-WtPlanKey ([System.Windows.Input.Key]::S) ([System.Windows.Input.ModifierKeys]::Control) })
+    $goneSaved = "$(Get-WtTestStored 'reason')|$([string](Get-WtTestSaved $rest.id).deleted)|$(& $mod { $script:held.Count })|$(& $addon.SavePending)"
+    Assert-WtTest 'WPF 저장 실패: 들고 있는 계획서는 바깥에서 지워져도 목록에 남아 열어 볼 수 있고, 떠날 때 물음에 그 제목이 나오며, 저장되면 되살아난다' (
+        $gone -match '쉼 시험\|저장하지 못했습니다\|!' -and $goneAsk -ceq 'False|작업계획서 「쉼 시험」' -and $goneOpen -match '^쉼 시험\|보류한 이유\|True\|보류한 이유\|저장하지 못했습니다$' -and $gone2 -eq 1 -and $goneSaved -ceq '보류한 이유||0|True') "$gone / $goneAsk / $goneOpen / $gone2 / $goneSaved"
+    # 바깥에서 고칠 수 없게(더 새 판) 바뀌면 여기 글을 새 계획서로 저장한다: 다른 계획서를 보던 중 · 열어 고치던 중
+    $lockPlan = { param($items) foreach ($x in $items) { if ($x.id -ceq $rest.id) { $x.steps[0].phase = '새구간' }; $x } }
+    $locked = @(foreach ($away in $true, $false) {
+            Reset-WtTestRest; $doc = Get-WtTestDoc
+            & $mod { $script:testFail = $true }
+            Set-WtTestCell 'reason' '고칠 수 없게 된 글'
+            if ($away) { & $mod { param($id) Open-WtPlanItem $id } $other.id; Sync-WtTestView }
+            Edit-WtTestFile $lockPlan
+            & $mod { $script:testFail = $false }
+            [void](& $mod { Invoke-WtPlanKey ([System.Windows.Input.Key]::S) ([System.Windows.Input.ModifierKeys]::Control) })
+            $mine = @(Get-WtTestFile | Where-Object { $_.fields.reason -ceq '고칠 수 없게 된 글' })
+            "$($mine.Count)|$($mine[0].id -cne $rest.id)|$($mine[0].steps[0].phase)|$((Get-WtTestSaved $rest.id).steps[0].phase)|$(& $addon.SavePending)|$([bool](Get-WtTestNotice))"
+        }) -join ' '
+    Assert-WtTest 'WPF 바깥 변경: 바깥에서 고칠 수 없게 된 계획서에 쓴 글은 새 계획서로 저장하고 알린다(원본은 그대로)' ($locked -ceq '1|True|사전|새구간|True|True 1|True|사전|새구간|True|True') $locked
+
+    # 합치기: 초안을 저장한 뒤 같은 칸을 바깥에서 고침
+    Reset-WtTestRest; $doc = Get-WtTestDoc
+    $draftWins = @(foreach ($spec in @('vendor', '내 글', { param($p) $p.fields.vendor = '바깥 글' }, '바깥 글'), @('b2c3/body', "내 이름`r`n내 줄", { param($p) $p.steps[1].lines[0].text = '바깥 줄' }, "서비스 정지`n바깥 줄"), @('b2c3/who', '내 담당', { param($p) $p.steps[1].who = '바깥 담당' }, '바깥 담당')) {
+            [void](Open-WtTestCell $spec[0]); (Get-WtTestBox).Text = $spec[1]; Wait-WtTestRest
+            & $mod { Hide-WtPlanNotice }
+            Edit-WtTestFile { param($items) foreach ($x in $items) { if ($x.id -ceq $rest.id) { & $spec[2] $x }; $x } }
+            & $mod { Update-WtPlanView }; Sync-WtTestView 1
+            Close-WtTestCell
+            $one = "$((Get-WtTestStored $spec[0]) -ceq $spec[1].Replace("`r`n", "`n"))|$([bool](Get-WtTestNotice))"
+            Invoke-WtTestUndo; "$one|$((Get-WtTestStored $spec[0]) -ceq $spec[3])"
+        }) -join ' '
+    Assert-WtTest 'WPF 합치기: 친 글이 1초 저장된 뒤 같은 칸을 바깥에서 고쳐도 내 글로 저장하고 알리며, 실행 취소하면 바깥 글이다' ($draftWins -ceq 'True|True|True True|True|True True|True|True') $draftWins
+
+    # 명령 표시: 번호 다시 쓰기 · 글로 바꾼 줄
+    Reset-WtTestRest; $doc = Get-WtTestDoc
+    $flags2 = { (@((Get-WtTestSaved $rest.id).steps | Where-Object id -CEQ 'c3d4').lines | ForEach-Object { "$($_.text)$(if ($_.command -is [bool]) { "=$($_.command)" })" }) -join ',' }
+    [void](Open-WtTestCell 'c3d4/body'); $box = Get-WtTestBox; $box.Text = "패치 적용`r`n{1단계} 앞`r`n한글 명령줄`r`n{2단계} 뒤`r`n영문 ls"
+    $box.CaretIndex = $box.Text.IndexOf('한글') + 1; & $docMod { Invoke-WtPlanBoxAction $script:doc.Edit 'command' }
+    Edit-WtTestFile $insertFront
+    & $mod { Update-WtPlanView }; Sync-WtTestView 1
+    $renumbered = $box.Text.Replace("`r`n", '/')
+    Close-WtTestCell
+    $keptFlag = & $flags2
+    [void](Open-WtTestCell 'c3d4/body'); $box = Get-WtTestBox; $box.CaretIndex = $box.Text.IndexOf('한글 명령줄') + '한글 명령줄'.Length
+    & $docMod { Invoke-WtPlanBoxAction $script:doc.Edit 'text' }
+    $i = $box.CaretIndex; $box.Select($i, 0); $box.SelectedText = "`r`n한글 명령줄"
+    Close-WtTestCell
+    $asText = & $flags2
+    Assert-WtTest 'WPF 고치는 칸의 명령 표시: 합치기로 번호를 여럿 다시 써도 남고, 글로 바꾼 줄과 같은 글을 새로 쳐도 옛 표시가 붙지 않는다' (
+        $renumbered -ceq '패치 적용/{2단계} 앞/한글 명령줄/{3단계} 뒤/영문 ls' -and $keptFlag -ceq '{단계:a1b2} 앞,한글 명령줄=True,{단계:b2c3} 뒤,영문 ls' -and $asText -ceq '{단계:a1b2} 앞,한글 명령줄,한글 명령줄,{단계:b2c3} 뒤,영문 ls') "$renumbered / $keptFlag / $asText"
+
+    # 이름 아래 빈 줄
+    Reset-WtTestRest; $doc = Get-WtTestDoc
+    & $mod { Invoke-WtPlanAct 'insert' 3 }; Sync-WtTestView 1
+    $newStep = $doc.Edit.Cell.Step
+    $box = Get-WtTestBox; $box.Text = "백업`r`n"; $box.CaretIndex = $box.Text.Length
+    & $docMod { Update-WtPlanBoxMenu $script:doc.Edit }
+    $blankMenu = @($doc.Edit.Menu.Items | Where-Object { $_ -is [System.Windows.Controls.MenuItem] -and $_.Header -ceq '명령으로' })[0].IsEnabled
+    & $docMod { Invoke-WtPlanBoxAction $script:doc.Edit 'command' }; Close-WtTestCell
+    $blankLine = (Get-WtTestSaved $rest.id).steps[3].lines
+    $blankSaved = "$($blankLine.Count)|$($blankLine[0].text)|$($blankLine[0].command)"
+    [void](Open-WtTestCell "$newStep/body"); $blankSaved += "|$((Get-WtTestBox).Text.Replace("`r`n", '/'))"
+    (Get-WtTestBox).Text = '백업'; Close-WtTestCell; $blankSaved += "|$(@((Get-WtTestSaved $rest.id).steps[3].lines).Count)"
+    Assert-WtTest 'WPF 단계 상세: 이름 아래 빈 줄 하나도 줄이다(명령으로를 쓸 수 있고 닫아도 남으며, 줄을 지우면 없어짐)' ($blankMenu -and $blankSaved -ceq '1||True|백업/|0') "$blankMenu / $blankSaved"
+
+    # 조합 중 Shift+Enter · 거른 것이 없을 때의 줄바꿈
+    Reset-WtTestRest; $doc = Get-WtTestDoc
+    $typeAt = { param($word) [void](Open-WtTestCell 'b2c3/body'); $b = Get-WtTestBox; $b.CaretIndex = $b.Text.Length; Add-WtTestTyping ' @'; Send-WtTestComposition 'PreviewTextInputStart'; Send-WtTestComposition 'PreviewTextInputUpdate' $word; Add-WtTestTyping $word }
+    $imeBreak = @(foreach ($case in @('패', 'None'), @('패', 'Shift'), @('쀍', 'None')) {
+            & $typeAt $case[0]
+            Set-WtTestMods $case[1]; [void](Send-WtTestImeKey 'Return'); Set-WtTestMods
+            Send-WtTestComposition 'PreviewTextInput' $case[0]; Add-WtTestImeBreak
+            Sync-WtTestView 1
+            ((Get-WtTestBox).Text -split "`r`n" | Select-Object -Skip 2) -join '/'
+            Close-WtTestCell -Cancel
+        }) -join ' | '
+    [void](Open-WtTestCell 'title'); (Get-WtTestBox).Text = '조합 중'
+    Set-WtTestMods 'Shift'; [void](Send-WtTestImeKey 'Return'); Set-WtTestMods; Sync-WtTestView 1
+    $imeOne = $null -ne $doc.Edit; Close-WtTestCell -Cancel
+    Assert-WtTest 'WPF 한글 조합 중 Enter: 고른 것이 있으면 입력기의 줄바꿈을 빼고 넣고, Shift+Enter와 거른 것이 없을 때는 줄바꿈이 그대로이며, 한 줄 칸은 Shift+Enter로 닫히지 않는다' (
+        $imeBreak -ceq '비정상 시 {1단계} 복구 {3단계} | 비정상 시 {1단계} 복구 @패/ | 비정상 시 {1단계} 복구 @쀍/' -and $imeOne) "$imeBreak / $imeOne"
+
+    # @ 마우스 선택 때 중간 글
+    & $mod { $script:testDrafts = 0; $script:realDraft = (Get-Item function:Save-WtPlanDraft).ScriptBlock; function script:Save-WtPlanDraft { $script:testDrafts++; & $script:realDraft } }
+    & $typeAt '패'
+    $pick13 = @($doc.Edit.Suggest.List.ItemsSource | Where-Object Label -CEQ '패치 적용')[0]
+    & $docMod { param($s, $i) Select-WtPlanSuggest $s $i } $doc.Edit $pick13
+    $middle = "$(& $mod { $script:testDrafts })|$(($doc.Edit.Box.Text -split "`r`n")[-1])|$((Get-WtTestStored 'b2c3/body').Contains('@'))"
+    Close-WtTestCell -Cancel
+    & $mod { Set-Item function:script:Save-WtPlanDraft $script:realDraft }
+    Assert-WtTest 'WPF @ 메뉴 마우스: 조합을 끝내려고 포커스를 떼는 동안 중간 글을 저장하지 않는다' ($middle -ceq '0|비정상 시 {1단계} 복구 {3단계}|False') $middle
+
+    # 확인 줄: 고치던 중 누르기
+    $two = New-WtTestPlan '같은 날짜 둘' '2026-12-04' @((New-WtTestStep 'a1b2' '작업' '하나' @('2026-11-20 백업', '2026-11-20 삭제')))
+    $two.copiedFrom = [pscustomobject]@{ id = 'x'; dates = @('2026-11-20') }
+    $dateRow = { param($n) @(& $sideMod { $script:side.Rows } | Where-Object { $_.Issue.Check -ceq '지난 계획서 날짜' })[$n] }
+    $allowCases = @(foreach ($case in @("하나`r`n{작업일} 백업`r`n2026-11-20 삭제", 0), @("하나`r`n2026-11-20 삭제", 0), @("하나`r`n{작업일} 백업`r`n2026-11-20 삭제", 1), @("하나`r`n2026-11-20 백업 끝`r`n2026-11-20 삭제", 0)) {
+            $script:restCount++; [void](New-WtTestStore "workplan-two$($script:restCount)" @($two)); Set-WtSetting 'workplan.last' $two.id; [void](Open-WtTestView); $doc = Get-WtTestDoc
+            [void](Open-WtTestCell 'a1b2/body'); (Get-WtTestBox).Text = $case[0]
+            Invoke-WtTestClick (& $dateRow $case[1]).Allow
+            @((Get-WtTestSaved $two.id).allowed | ForEach-Object text) -join ';'
+        }) -join ' | '
+    $script:restCount++; [void](New-WtTestStore "workplan-two$($script:restCount)" @($two)); Set-WtSetting 'workplan.last' $two.id; [void](Open-WtTestView); $doc = Get-WtTestDoc
+    [void](Open-WtTestCell 'a1b2/body'); (Get-WtTestBox).Text = "하나`r`n앞에 더한 줄`r`n2026-11-20 백업`r`n2026-11-20 삭제"
+    Invoke-WtTestClick (& $dateRow 1).Button; Sync-WtTestView 1
+    $jump = "$($doc.Edit.Box.SelectedText)|$(($doc.Edit.Box.Text.Substring(0, $doc.Edit.Box.SelectionStart) -split "`r`n").Count)"
+    (Get-WtTestBox).Text = "하나`r`n앞에 더한 줄`r`n2026-11-20 백업"
+    Invoke-WtTestClick (& $dateRow 1).Button; Sync-WtTestView 1
+    $jump += "|$(if ($doc.Edit) { $doc.Edit.Box.SelectedText } else { '닫힘' })"
+    if ($doc.Edit) { Close-WtTestCell }
+    Assert-WtTest 'WPF 확인: 고치던 중에 누른 괜찮음 · 줄은 지금 글에서 같은 것을 가리키고, 이미 고쳤으면 다른 줄을 넘기거나 고르지 않는다' (
+        $allowCases -ceq ' |  | 2026-11-20 삭제 | 2026-11-20 백업 끝' -and $jump -ceq '2026-11-20|4|닫힘') "$allowCases / $jump"
+
+    # 목차 끌기
+    Reset-WtTestRest; $doc = Get-WtTestDoc
+    & $sideMod { $script:side.Tabs['steps'].IsChecked = $true }; Sync-WtTestView
+    $escDrag = & $sideMod { $script:side.List.SelectedItem = $null; $script:side.Drag = @{ Id = 'b2c3'; Edge = -1; Before = '' }; Start-WtPlanOutlineScroll; $ok = Invoke-WtPlanOutlineKey ([System.Windows.Input.Key]::Escape) $null ([System.Windows.Input.ModifierKeys]::None); "$ok|$($null -eq $script:side.Drag)|$($script:side.Timer.IsEnabled)" }
+    $noCapture = & $sideMod { function script:Set-WtPlanOutlineCapture { $false }; Start-WtPlanOutlineDrag 'b2c3'; "$($null -eq $script:side.Drag)|$($script:side.Timer.IsEnabled)" }
+    & $sideMod { function script:Set-WtPlanOutlineCapture { $script:side.List.CaptureMouse() } }
+    & $sideMod { $script:side.Tabs['checks'].IsChecked = $true }
+    Assert-WtTest 'WPF 단계 목차: 끄는 중에는 고른 줄이 없어도 Esc로 취소하고, 마우스를 잡지 못하면 끌기를 시작하지 않는다' ($escDrag -ceq 'True|True|False' -and $noCapture -ceq 'True|False') "$escDrag / $noCapture"
+
+    # 없어진 단계의 메뉴 · 바깥에서 지운 단계의 포커스와 알림
+    Reset-WtTestRest; $doc = Get-WtTestDoc
+    [void](Send-WtTestMenu $doc.Cells['b2c3/body'].Button)
+    $stale = @(foreach ($item in $doc.Paper.ContextMenu.Items) { if ($item -is [System.Windows.Controls.MenuItem]) { if ($item.Items.Count) { $item.Items[0] } else { $item } } })
+    [void]$doc.Rows['b2c3'].No.Focus()
+    & $mod { Invoke-WtPlanAct 'shift' @('c3d4', -1); Invoke-WtPlanAct 'shift' @('c3d4', 1) }; $noticeBefore = [bool](Get-WtTestNotice)
+    [void]$doc.Rows['b2c3'].No.Focus()
+    Edit-WtTestFile { param($items) foreach ($x in $items) { if ($x.id -ceq $rest.id) { $x.steps = @($x.steps | Where-Object id -CNE 'b2c3') }; $x } }
+    & $mod { Update-WtPlanView }; Sync-WtTestView 1
+    $lostFocus = "$noticeBefore|$([bool](Get-WtTestNotice))|$($doc.Cells['title'].Button.IsKeyboardFocused)|$($doc.Current)|$(& $mod { $script:ui.AddStep.ToolTip })"
+    foreach ($item in $stale) { try { $item.RaiseEvent([System.Windows.RoutedEventArgs]::new([System.Windows.Controls.MenuItem]::ClickEvent)) } catch { & $mod { param($m) $script:testErrors.Add($m) } "$($item.Header): $($_.Exception.Message)" } }
+    & $mod { foreach ($pair in @('command', @{ Key = 'b2c3/body'; Line = 0; Command = $true }), @('blank', @{ Key = 'b2c3/body'; Line = 1; Start = 0; Length = 5; To = '{현장}' })) { try { Invoke-WtPlanAct $pair[0] $pair[1] } catch { $script:testErrors.Add("$($pair[0]): $($_.Exception.Message)") } } }
+    $staleState = "$(Get-WtTestHeads)|$((Get-WtTestMods) -join ';')"
+    & $mod { $script:testErrors.Clear() }
+    & $docMod { $e = Get-WtPlanEdges; Update-WtPlanHandles 10 ($e[1] - 4) }
+    Edit-WtTestFile $insertFront
+    $plusBefore = $doc.Plus.Tag
+    & $mod { Update-WtPlanView }; Sync-WtTestView 1
+    Invoke-WtTestClick $doc.Plus; Sync-WtTestView 1; Close-WtTestCell
+    $ids = @((Get-WtTestPlan).steps | ForEach-Object id)
+    $plusAt = "$($ids[0..1] -join ',')|$($ids[3])|$($ids.Count)"
+    Assert-WtTest 'WPF 바깥 변경: 없어진 단계의 메뉴는 아무 일도 하지 않고, 포커스 · 알림 · 단계 추가 자리를 정리하며, 줄 사이 +는 보던 단계 옆에 넣는다' (
+        $lostFocus -ceq 'True|False|True||맨 뒤에 단계 추가' -and $staleState -ceq '1사전:a1b2,2작업:c3d4|' -and $plusAt -ceq 'x000,a1b2|c3d4|4') "$lostFocus / $staleState / $plusAt"
+
+    # 빠른 키 입력으로 단계 넣기
+    Reset-WtTestRest; $doc = Get-WtTestDoc
+    & $mod { Invoke-WtPlanAct 'insert' 3 }; Sync-WtTestView 1
+    $quick = @(foreach ($n in 1..12) {
+            (Get-WtTestBox).Text = "n`r`nls"
+            [void](Send-WtTestKey 'Return' 'Control')
+            [void](Send-WtTestMenu $doc.Cells["$($doc.Current)/body"].Button)
+            $item = @($doc.Paper.ContextMenu.Items | Where-Object { $_ -is [System.Windows.Controls.MenuItem] })[1]
+            $item.RaiseEvent([System.Windows.RoutedEventArgs]::new([System.Windows.Controls.MenuItem]::ClickEvent)); Sync-WtTestView 1
+            "$($item.Header)"
+        }) | Select-Object -Unique
+    Close-WtTestCell
+    $phases = (@((Get-WtTestPlan).steps | Select-Object -Skip 3 | ForEach-Object phase) | Select-Object -Unique) -join ','
+    Assert-WtTest 'WPF 빠른 입력: 칸을 닫고 메뉴로 아래에 단계를 잇달아 넣으면 모두 들어가고 구간이 그대로다' ($quick -ceq '아래에 단계 추가' -and $phases -ceq '작업' -and @((Get-WtTestPlan).steps).Count -eq 16 -and -not (Get-WtTestMods).Count) "$quick / $phases / $(@((Get-WtTestPlan).steps).Count) / $((Get-WtTestMods) -join ';')"
+
+    # 키보드로 연 메뉴와 멈춰 있는 마우스
+    Reset-WtTestRest; $doc = Get-WtTestDoc
+    & $docMod { $script:testPointer = [System.Windows.Point]::new(10, 10); function script:Get-WtPlanPointer { $script:testPointer } }
+    $guards = @(foreach ($case in @('문서', { $doc.Cells['b2c3/body'].Button }, { $doc.Paper.ContextMenu }), @('목록', { (& $mod { $script:listUi.List }).ItemContainerGenerator.ContainerFromItem((& $mod { $script:listUi.List.SelectedItem })) }, { & $mod { $script:listUi.List.ContextMenu } }), @('더 보기', { & $mod { $script:ui.More } }, { & $mod { $script:ui.More.ContextMenu } })) {
+            [void](Send-WtTestMenu (& $case[1])); $menu = & $case[2]
+            $one = "$($case[0])$([int]$menu.IsHitTestVisible)"
+            & $docMod { Step-WtPlanMenuGuard }; $one += [int]$menu.IsHitTestVisible
+            & $docMod { $script:testPointer = [System.Windows.Point]::new($script:testPointer.X + 5, 10); Step-WtPlanMenuGuard }; $one += [int]$menu.IsHitTestVisible
+            $one
+        }) -join ' '
+    $belowCell = [string][System.Windows.Controls.ContextMenuService]::GetPlacement($doc.Paper)
+    [void](Send-WtTestMenu $doc.Cells['b2c3/body'].Button); & $docMod { Protect-WtPlanMenu $script:doc.Paper.ContextMenu $true }   # 다음에 마우스로 열면 바로 누를 수 있다
+    $guards += " $([int]$doc.Paper.ContextMenu.IsHitTestVisible)$([int](& $docMod { $null -eq $script:menuGuard }))"
+    Assert-WtTest 'WPF 메뉴: 키보드로 열면 멈춰 있는 마우스가 줄을 고르지 못하고(마우스가 움직이면 풀림), 문서 메뉴는 고른 칸 아래에 연다' ($guards -ceq '문서001 목록001 더 보기001 11' -and $belowCell -ceq 'Bottom') "$guards / $belowCell"
     Assert-WtTest 'WPF 작업계획서: 쉬었다 닫기 · 합치기 · 메뉴를 돌리는 동안 뜻밖의 오류가 없었다' (-not (Get-WtTestMods).Count) ((Get-WtTestMods) -join '; ')
 } finally {
     foreach ($k in $hosts) { if ($k.Source) { $k.Source.RootVisual = $null; $k.Source.Dispose() } }

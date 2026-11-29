@@ -104,7 +104,11 @@ try {
         $saved -is [hashtable] -and -not $saved.Saved -and $saved.Title -ceq '가짜 one' -and (Get-WtTestLog) -ceq 'one:save,two:save,one:exit,two:exit' -and $errors -ceq '저장 확인: 가짜 one · 저장 실패,끝내기 전 정리: 가짜 one · 정리 실패') $errors
     $act.Clear(); $act['two:save'] = $false
     $saved = & $addon.SavePending
-    Assert-WtTest '업무 틀: 모듈 하나가 저장하지 못하면 그 이름으로 알린다' ($saved -is [hashtable] -and -not $saved.Saved -and $saved.Title -ceq '가짜 two')
+    $act['two:save'] = @{ Saved = $false; Title = '가짜 two 「제목」' }
+    $named = & $addon.SavePending
+    $act['two:save'] = @{ Saved = $true; Title = '가짜 two' }
+    $savedNow = & $addon.SavePending
+    Assert-WtTest '업무 틀: 모듈 하나가 저장하지 못하면 그 이름으로, 모듈이 제목을 주면 그 제목으로 알린다' ($saved -is [hashtable] -and -not $saved.Saved -and $saved.Title -ceq '가짜 two' -and -not $named.Saved -and $named.Title -ceq '가짜 two 「제목」' -and $savedNow -eq $true)
     $act.Clear(); $log.Clear()
     $none = & $addon.ConfirmExit.Pending
     $act['one:pending'] = { throw '묻기 실패' }; $act['two:pending'] = $true

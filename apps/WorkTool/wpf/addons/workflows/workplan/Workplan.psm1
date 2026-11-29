@@ -5,7 +5,8 @@
 # - 저장: 칸을 닫을 때 · 구조를 바꿀 때 바로, 칸을 연 채 1초 쉬어도(칸을 닫지 않고 그 칸의 지금 글을 넣어서). 저장소 핸들만 쓰고 화면은 쓰기를 기다리지 않는다.
 #   작업 일자만은 닫을 때 넣는다(치다 쉰 중간 날짜가 저장되지 않게). 그래서 열린 칸의 글(초안)이 먼저 들어가도 화면의 번호 · 날짜는 그린 것과 견줘 갱신한다.
 #   저장하기 전에 파일이 바깥에서 바뀌었으면 다시 읽어 칸마다 합친다(같은 칸이면 내 글을 지키고 알린다). 열린 칸의 글 · 포커스 · 조합은 건드리지 않는다.
-#   저장하지 못하면 글은 화면 · 기억에 남고(다른 계획서로 옮겨도), 끝내기 전에 셸이 묻는다.
+#   저장하지 못하면 글은 화면 · 기억에 남고(다른 계획서로 옮겨도 목록에 보이고 열 수 있다), 끝내기 전에 셸이 그 제목으로 묻는다.
+#   저장할 자리가 없어진 글(바깥에서 지워 되살릴 수 없음 · 고칠 수 없게 바뀜)은 새 계획서로 저장한다.
 # - 확인: 바뀐 뒤 300ms 쉬면 돈다. 치는 동안은 고치는 단계(또는 표지)만 다시 본다.
 # 저장소 workplans.json. 설정 workplan.badChars(쓰지 않는 기호) · workplan.last(마지막으로 연 계획서) · workplan.sideCollapsed(오른쪽 카드 접힘)
 # 단축키(이 모듈이 골라져 있을 때): Ctrl+N 빈 계획서 · Ctrl+S 저장 · Ctrl+Z · Ctrl+Y(칸 밖). 단계는 WorkplanDoc의 머리 주석
@@ -34,7 +35,7 @@ $script:base = $null           # 마지막으로 읽거나 저장한 것 (합칠
 $script:readOnly = $false
 $script:problem = ''           # 읽기 전용 · 깨진 이유
 $script:dirty = $false         # 저장하지 않은 것이 있다
-$script:typing = $false        # 열린 칸에 아직 넣지 않은 글이 있다
+$script:typing = $false        # 열린 칸에 아직 넣지 않은 글이 있다(작업 일자는 따로 본다)
 $script:saveError = ''
 $script:undo = [System.Collections.Generic.List[object]]::new()
 $script:redo = [System.Collections.Generic.List[object]]::new()
@@ -68,14 +69,25 @@ function Read-WtPlanStore {
     $true
 }
 
-function Get-WtPlanEntry([string]$Id) {
+# 파일에 있는(지우지 않은) 항목
+function Find-WtPlanEntry([string]$Id) {
     if (-not $Id) { return }
     foreach ($entry in $script:entries) { if ($entry.Id -ceq $Id) { return $entry } }
+}
+# 화면에 보이는 항목: 파일의 것 + 저장하지 못해 들고 있거나 고치는 중인데 파일에 없는 것(바깥에서 지웠다)
+function Get-WtPlanEntries {
+    $script:entries
+    foreach ($id in $script:held.Keys) { if (-not (Find-WtPlanEntry $id)) { [pscustomobject]@{ Id = $id; Item = $script:held[$id].Plan; State = 'ok'; Problem = '' } } }
+    if ($script:plan -and -not $script:readOnly -and -not $script:held.ContainsKey($script:planId) -and -not (Find-WtPlanEntry $script:planId)) { [pscustomobject]@{ Id = $script:planId; Item = $script:plan; State = 'ok'; Problem = '' } }
+}
+function Get-WtPlanEntry([string]$Id) {
+    if (-not $Id) { return }
+    foreach ($entry in (Get-WtPlanEntries)) { if ($entry.Id -ceq $Id) { return $entry } }
 }
 
 # 저장한 뒤 핸들의 항목으로 그 계획서만 바꾼다(다른 항목은 다시 보지 않는다)
 function Set-WtPlanEntry([string]$Id, $Item) {
-    $entry = Get-WtPlanEntry $Id
+    $entry = Find-WtPlanEntry $Id
     if ($entry) { $entry.Item = $Item; $entry.State = 'ok'; $entry.Problem = ''; return }
     $script:entries = @($script:entries) + [pscustomobject]@{ Id = $Id; Item = $Item; State = 'ok'; Problem = '' }
 }
@@ -133,43 +145,55 @@ function Merge-WtPlanCurrent {
     $id = $script:planId
     $open = Get-WtPlanOpenCell
     $typed = $open -and $open.Touched
-    $entry = Get-WtPlanEntry $id
+    $entry = Find-WtPlanEntry $id
     if (-not $entry) {
         if (-not $script:dirty -and -not $typed) { Clear-WtPlanCurrent; Show-WtPlanNotice '다른 곳에서 삭제한 계획서입니다.'; return }
         $plan = Restore-WtPlanMissing $script:plan
-        $same = $plan.id -ceq $id
-        if (-not $same) { $script:plan = $plan; $script:planId = [string]$plan.id; Set-WtPlanDocPlan $plan }
-        $item = if ($same) { Find-WtPlanItem $id }
-        if ($item) { $script:base = $item }
+        if ($plan.id -ceq $id) { $item = Find-WtPlanItem $id; if ($item) { $script:base = $item } } else { Set-WtPlanAsNew $plan; $item = $null }
         $script:dirty = $true
         Show-WtPlanNotice $(if ($item) { '다른 곳에서 삭제한 계획서라 되살려 저장했습니다.' } else { '다른 곳에서 없앤 계획서라 새로 저장했습니다.' })
         return
     }
     if ($entry.State -ne 'ok') {
-        if ($script:dirty -or (Get-WtPlanDocument).Edit) { throw "다른 곳에서 바뀌어 고칠 수 없는 계획서입니다. ($($entry.Problem))" }
+        if ($script:dirty -or $typed) { Set-WtPlanAsNew (Copy-WtPlanAsNew $script:plan); Show-WtPlanNotice '다른 곳에서 고칠 수 없게 바뀐 계획서라 여기 글을 새 계획서로 저장했습니다.'; return }
+        Close-WtPlanCell -Silent
         $script:planId = ''; Open-WtPlanItem $id -Auto
         return
     }
     if ((Get-WtPlanJson $entry.Item) -ceq (Get-WtPlanJson $script:base)) { $script:base = $entry.Item; return }
     $before = $script:plan; $base = $script:base
-    # 글을 친 단계를 바깥에서 지웠으면(친 글이 이미 저장됐어도) 남긴다: 내가 새로 넣은 단계처럼 합친다
-    $keep = $typed -and $open.Step -and -not @($entry.Item.steps | Where-Object id -CEQ $open.Step).Count -and @($before.steps | Where-Object id -CEQ $open.Step).Count
-    if ($script:dirty -or $keep) {
-        $from = $base
-        if ($keep) { $from = $base.PSObject.Copy(); Set-WtField $from 'steps' @($base.steps | Where-Object id -CNE $open.Step); $script:dirty = $true }
+    if ($script:notice -and $script:notice.Kind -eq 'plan') { Hide-WtPlanNotice }   # 실행 취소와 같이 비운다
+    if ($script:dirty -or $typed) {
+        $from = $base; $names = @()
+        if ($typed) {
+            # 칸을 연 채 친 글은 이미 저장됐어도 내가 고친 것이다: 열 때의 값에서 고친 것으로 합친다. 그 단계를 바깥에서 지웠으면 새로 넣은 단계처럼 남긴다
+            if ($open.Step -and -not @($entry.Item.steps | Where-Object id -CEQ $open.Step).Count) {
+                $from = $base.PSObject.Copy(); Set-WtField $from 'steps' @($base.steps | Where-Object id -CNE $open.Step)
+                $names = @($open.Step)
+            } else { $from = Set-WtPlanCellValue $base $open.Key $open.Base }
+            $script:dirty = $true
+        }
         $merged = Merge-WtWorkplan $from $before $entry.Item
         $script:plan = $merged.Plan
-        $names = @($merged.Conflicts | ForEach-Object { Get-WtPlanPlaceName $script:plan $_.Step $_.Field })
-        if ($keep) { $names += Get-WtPlanPlaceName $script:plan $open.Step '' }
+        $names = @($merged.Conflicts | ForEach-Object { Get-WtPlanPlaceName $script:plan $_.Step $_.Field }) + @($names | ForEach-Object { Get-WtPlanPlaceName $script:plan $_ '' })
         if ($names.Count) { Show-WtPlanNotice "다른 곳에서도 고친 칸이라 여기 글로 저장했습니다: $(@($names | Select-Object -Unique) -join ', ')" }
     } else { $script:plan = $entry.Item }
     $script:base = $entry.Item
     # 남의 고침까지 되돌리지 않게 실행 취소 기록은 비운다
     $script:undo.Clear(); $script:redo.Clear()
     Sync-WtPlanSession $base $entry.Item
+    $inside = (Get-WtPlanDocument).Root.IsKeyboardFocusWithin
     # 화면을 그리다 실패해도 이어서 저장한다
     if (-not [object]::ReferenceEquals($before, $script:plan)) { try { Update-WtPlanScreen -All } catch { Show-WtError $_ '작업계획서 화면' } }
-    if ($open -and -not (Get-WtPlanDocument).Edit) { Restore-WtPlanFocus '' }   # 열어만 둔 단계가 없어져 칸을 닫았다
+    if ($inside) { Restore-WtPlanFocus '' }   # 포커스가 있던 단계를 바깥에서 지웠으면
+}
+# 새 id의 사본. 저장할 자리가 없어진 글을 새 계획서로 남길 때
+function Copy-WtPlanAsNew($Plan) { $copy = $Plan.PSObject.Copy(); Set-WtField $copy 'id' (New-WtId); $copy }
+# 지금 계획서를 새 계획서로 바꾼다(글 · 열린 칸은 그대로)
+function Set-WtPlanAsNew($Plan) {
+    $script:plan = $Plan; $script:base = $Plan; $script:planId = [string]$Plan.id; $script:dirty = $true
+    $script:undo.Clear(); $script:redo.Clear()
+    Set-WtPlanDocPlan $Plan
 }
 # 다른 곳에서 삭제했거나 없앤 계획서를 저장할 수 있게 한다. 되살렸거나 파일에 아예 없으면 그대로, 지운 지 오래돼 되살릴 수 없으면 새 id로 바꾼 것을 준다
 function Restore-WtPlanMissing($Plan) {
@@ -181,9 +205,7 @@ function Restore-WtPlanMissing($Plan) {
         Set-WtPlanEntry $id (Find-WtPlanItem $id)
         return $Plan
     } catch { }
-    $copy = $Plan.PSObject.Copy()
-    Set-WtField $copy 'id' (New-WtId)
-    $copy
+    Copy-WtPlanAsNew $Plan
 }
 function Get-WtPlanPlaceName($Plan, $Step, [string]$Field) {
     if ($Step) {
@@ -231,7 +253,7 @@ function Save-WtPlanNow {
 # 열린 칸의 지금 글을 계획서에 넣는다. 칸은 열어 둔 채이고 화면을 다시 그리지 않는다. 바뀐 것이 있으면 $true
 function Use-WtPlanDraft {
     $draft = Get-WtPlanDraft
-    $script:typing = Test-WtPlanDateTyping   # 작업 일자는 닫을 때 넣는다
+    $script:typing = $false
     if (-not $draft) { return $false }
     Show-WtPlanOverwrite $draft.Key $draft.Value $draft.Last
     $next = Set-WtPlanCellValue $script:plan $draft.Key $draft.Value
@@ -250,30 +272,47 @@ function Save-WtPlanDraft {
     if ($script:timers.Save) { $script:timers.Save.Stop() }
     [void](Use-WtPlanDraft)
     if ($script:dirty) { [void](Save-WtPlanNow) } else { Update-WtPlanStatus }
+    # 창이 뒤로 갔으면 다 친 작업 일자도 넣는다(칸은 열어 둔 채). 친 지 1초가 안 됐으면 조금 뒤에 다시 본다
+    $date = Use-WtPlanDateBehind
+    if (-not $date) { return }
+    if (-not $date.Wait) { Complete-WtPlanCell 'date' $date.Value $date.Opened $date.Last }
+    elseif ($script:timers.Save) { $script:timers.Save.Start() }
 }
 
-# 열린 칸을 닫고 모두 저장한다 (떠날 때 · 끝낼 때). 저장하지 못한 것이 남으면 $false
+# 화면이 숨는다(트레이 · 다른 탭 · 다른 모듈): 작업 일자 칸은 닫고(읽히면 저장, 못 읽으면 글을 남긴다) 다른 칸은 열어 둔 채 저장한다
+function Save-WtPlanHidden {
+    $open = Get-WtPlanOpenCell
+    if ($open -and $open.Kind -eq 'date') { Close-WtPlanCell }
+    Save-WtPlanDraft
+}
+
+# 열린 칸을 닫고 모두 저장한다 (떠날 때 · 끝낼 때). 저장하지 못한 것이 남으면 물음에 보일 이름 @{ Saved; Title }
 function Save-WtPlanAll {
     if (-not $script:ui.Count) { return $true }
     Close-WtPlanCell
     if ($script:timers.Save) { $script:timers.Save.Stop() }
-    $ok = Save-WtPlanNow
-    foreach ($id in @($script:held.Keys)) { if (-not (Save-WtPlanHeld $id)) { $ok = $false } }
-    $ok
+    $left = @(if (-not (Save-WtPlanNow)) { Get-WtPlanTitle $script:plan }
+        foreach ($id in @($script:held.Keys)) { $title = Get-WtPlanTitle $script:held[$id].Plan; if (-not (Save-WtPlanHeld $id)) { $title } })
+    if (-not $left.Count) { return $true }
+    @{ Saved = $false; Title = "작업계획서 「$($left[0])」$(if ($left.Count -gt 1) { " 외 $($left.Count - 1)개" })" }
 }
 
-# 저장하지 못한 채 떠난 다른 계획서를 다시 저장해 본다. 그사이 바깥에서 지웠으면 되살린다
+# 저장하지 못한 채 떠난 다른 계획서를 다시 저장해 본다. 그사이 바깥에서 지웠으면 되살리고, 고칠 수 없게 바뀌었으면 새 계획서로 저장한다
 function Save-WtPlanHeld([string]$Id) {
     $kept = $script:held[$Id]
     try {
         if ((Get-WtStoreStamp 'workplans') -cne $script:stamp -or $script:store.State -notin 'ok', 'missing') { Sync-WtPlanStore }
-        if (-not (Get-WtPlanEntry $Id)) { $kept.Plan = Restore-WtPlanMissing $kept.Plan }
-        $entry = Get-WtPlanEntry ([string]$kept.Plan.id)
-        $next = if ($entry -and $entry.State -eq 'ok') { (Merge-WtWorkplan $kept.Base $kept.Plan $entry.Item).Plan } else { $kept.Plan }
+        $entry = Find-WtPlanEntry $Id
+        if (-not $entry) { $kept.Plan = Restore-WtPlanMissing $kept.Plan }
+        elseif ($entry.State -ne 'ok') { $kept.Plan = Copy-WtPlanAsNew $kept.Plan; Show-WtPlanNotice '다른 곳에서 고칠 수 없게 바뀐 계획서라 여기 글을 새 계획서로 저장했습니다.' }
+        $now = [string]$kept.Plan.id
+        if ($now -cne $Id) { $script:held.Remove($Id); $script:held[$now] = $kept }
+        $entry = Find-WtPlanEntry $now
+        $next = if ($entry) { (Merge-WtWorkplan $kept.Base $kept.Plan $entry.Item).Plan } else { $kept.Plan }
         $script:store = Save-WtWorkplan -Store $script:store -Plan $next -At (Get-WtStamp) -Background
         $script:stamp = Get-WtStoreStamp 'workplans'
-        Set-WtPlanEntry $next.id (Find-WtPlanItem $next.id)
-        $script:held.Remove($Id)
+        Set-WtPlanEntry $now (Find-WtPlanItem $now)
+        $script:held.Remove($now)
         Update-WtPlanList
         $true
     } catch { $kept.Error = $_.Exception.Message; $false }
@@ -299,6 +338,7 @@ function Update-WtPlanStatus {
             $why = if ($script:saveError) { $script:saveError } else { $written.Message }
             $tip = "$why Ctrl+S로 다시 저장합니다."
         } elseif ($script:typing -or $script:dirty -or ($written -and $written.State -eq 'writing')) { $text = '저장 중…' }
+        elseif (Test-WtPlanDateTyping) { $text = '저장 안 됨' }   # 작업 일자는 칸을 닫을 때 저장한다
         else { $icon = [string][char]0xE73E; $text = '저장됨' }
     }
     $ui = $script:ui
@@ -420,13 +460,16 @@ function Invoke-WtPlanAct([string]$What, $Arg) {
     if (-not $script:plan -or $script:readOnly) { return }
     Close-WtPlanCell
     $before = $script:plan
+    $numbers = Get-WtWorkplanNumbers $before
+    # 메뉴를 연 사이(또는 칸을 닫으며 합치는 사이) 없어진 단계면 아무것도 하지 않는다
+    $target = switch ($What) { { $_ -in 'shift', 'move', 'moveBefore', 'phase' } { [string]$Arg[0] } 'remove' { [string]$Arg } { $_ -in 'command', 'blank' } { [string]$Arg.Key.Split('/')[0] } }
+    if ($target -and -not $numbers.ContainsKey($target) -and ($What -notin 'command', 'blank' -or $Arg.Key.Contains('/'))) { return }
     switch ($What) {
         'insert' {
             # 메뉴 · 단추는 자리 번호가 아니라 단계를 준다(메뉴를 연 사이 순서가 바뀌어도 그 단계의 위 · 아래)
             $at = $Arg
             if ($Arg -is [hashtable]) {
                 $anchor = [string]$(if ($Arg.Before) { $Arg.Before } else { $Arg.After })
-                $numbers = Get-WtWorkplanNumbers $before
                 if (-not $numbers.ContainsKey($anchor)) { return }
                 $at = $numbers[$anchor] - $(if ($Arg.Before) { 1 } else { 0 })
             }
@@ -439,15 +482,14 @@ function Invoke-WtPlanAct([string]$What, $Arg) {
             [void](Open-WtPlanCell "$id/body")
         }
         'shift' {
-            $at = (Get-WtWorkplanNumbers $before)[$Arg[0]] - 1 + $Arg[1]
+            $at = $numbers[$Arg[0]] - 1 + $Arg[1]
             if ($at -lt 0 -or $at -ge $before.steps.Count) { return }
             Move-WtPlanStepTo $before $Arg[0] $at
             Show-WtPlanStep $Arg[0]
         }
         # 끌어 놓기: 그 단계의 앞으로(빈 글이면 맨 뒤). 끄는 사이 없어진 단계면 아무것도 하지 않는다
         'moveBefore' {
-            $numbers = Get-WtWorkplanNumbers $before
-            if (-not $numbers.ContainsKey($Arg[0]) -or ($Arg[1] -and -not $numbers.ContainsKey($Arg[1]))) { return }
+            if ($Arg[1] -and -not $numbers.ContainsKey($Arg[1])) { return }
             $from = $numbers[$Arg[0]] - 1
             $edge = if ($Arg[1]) { $numbers[$Arg[1]] - 1 } else { $before.steps.Count }
             $to = if ($edge -gt $from) { $edge - 1 } else { $edge }
@@ -455,7 +497,7 @@ function Invoke-WtPlanAct([string]$What, $Arg) {
         }
         'move' { Move-WtPlanStepTo $before $Arg[0] ([int]$Arg[1]); Show-WtPlanStep $Arg[0] -NoFocus }
         'remove' {
-            $number = (Get-WtWorkplanNumbers $before)[[string]$Arg]
+            $number = $numbers[$target]
             $cut = Get-WtWorkplanReferences $before ([string]$Arg)
             $result = Remove-WtWorkplanStep $before ([string]$Arg)
             $next = Join-WtPlanSteps $before $result.Plan
@@ -465,14 +507,13 @@ function Invoke-WtPlanAct([string]$What, $Arg) {
             if ($next.steps.Count) { Show-WtPlanStep $next.steps[[Math]::Min($number - 1, $next.steps.Count - 1)].id } else { Restore-WtPlanFocus '' }
         }
         'phase' {
-            $number = (Get-WtWorkplanNumbers $before)[$Arg[0]]
-            if ($before.steps[$number - 1].phase -ceq $Arg[1]) { return }
+            if ($before.steps[$numbers[$target] - 1].phase -ceq $Arg[1]) { return }
             Set-WtPlan (Set-WtPlanCellValue $before "$($Arg[0])/phase" $Arg[1]) $before $null
         }
         'kind' { Set-WtPlan (Set-WtPlanCellValue $before 'kind' ([string]$Arg)) $before @('kindText') }
         'command' {
             if (-not (Test-WtPlanLine $before $Arg)) { return }
-            $step = $before.steps[(Get-WtWorkplanNumbers $before)[$Arg.Key.Split('/')[0]] - 1]
+            $step = $before.steps[$numbers[$target] - 1]
             $lines = @(Copy-WtItem @($step.lines))
             Set-WtPlanLineCommand $lines[$Arg.Line] $Arg.Command
             Set-WtPlan (Set-WtPlanCellValue $before $Arg.Key @{ Title = [string]$step.title; Lines = $lines }) $before @($Arg.Key)
@@ -589,10 +630,28 @@ function Invoke-WtPlanCheck {
     Update-WtPlanChecks $script:plan $script:issues $counts $today $script:readOnly
 }
 
+<#
+오른쪽 줄이 든 확인 결과 → 고치던 칸을 닫고 다시 본 지금의 같은 것. 이미 고쳤으면 $null.
+  같은 자리 · 같은 글이 여럿이면, 수가 그대로일 때는 차례로 짝짓고 달라졌으면 줄 전체가 같은 것만 본다(다른 줄을 넘기거나 고르지 않게)
+#>
+function Resolve-WtPlanIssue($Issue) {
+    $same = { @($script:issues | Where-Object { $_.Check -ceq $Issue.Check -and $_.Step -ceq $Issue.Step -and $_.Field -ceq $Issue.Field -and $_.Match -ceq $Issue.Match }) }
+    $old = @(& $same)
+    Close-WtPlanCell
+    if ($script:checkAll -or $script:checkScopes.Count) { Invoke-WtPlanCheck }
+    $now = @(& $same)
+    $at = -1
+    for ($i = 0; $i -lt $old.Count; $i++) { if ([object]::ReferenceEquals($old[$i], $Issue) -or ($old[$i].Line -eq $Issue.Line -and $old[$i].Start -eq $Issue.Start)) { $at = $i; break } }
+    if ($at -ge 0 -and $old.Count -eq $now.Count) { return $now[$at] }
+    $exact = @($now | Where-Object { $_.Text -ceq $Issue.Text })
+    if ($exact.Count) { $exact[0] }
+}
+
 # 확인 줄을 눌렀다: 그 자리로 가서 칸을 열고 걸린 글을 고른다
 function Open-WtPlanIssue($Issue) {
     if (-not $script:plan) { return }
     Hide-WtPlanSideOverlay
+    if ($null -ne $Issue.Start -and -not $script:readOnly) { $Issue = Resolve-WtPlanIssue $Issue; if (-not $Issue) { return } }
     $key = if ($null -eq $Issue.Start) { 'date' } else { Get-WtPlanIssueKey $Issue }
     Show-WtPlanCell $key
     if ($script:readOnly) { return }
@@ -602,14 +661,8 @@ function Open-WtPlanIssue($Issue) {
 
 function Set-WtPlanAllow([object[]]$Issues) {
     if (-not $script:plan -or $script:readOnly) { return }
-    Close-WtPlanCell
-    # 고치던 글을 방금 넣었으면 결과가 든 줄은 옛것이다. 지금 글로 다시 찾은 같은 자리의 것을 넘긴다
-    if ($script:checkAll -or $script:checkScopes.Count) { Invoke-WtPlanCheck }
-    $now = @(foreach ($old in $Issues) {
-            $same = @($script:issues | Where-Object { $_.Check -ceq $old.Check -and $_.Step -ceq $old.Step -and $_.Field -ceq $old.Field -and $_.Match -ceq $old.Match })
-            $near = @($same | Where-Object { $_.Line -eq $old.Line })
-            if ($near.Count) { $near[0] } elseif ($same.Count) { $same[0] }
-        })
+    $now = @(foreach ($old in $Issues) { $found = Resolve-WtPlanIssue $old; if ($found) { $found } })
+    if (-not $now.Count) { return }
     $before = $script:plan
     $next = Set-WtWorkplanAllowed $before $now
     if ($next.allowed.Count -eq $before.allowed.Count) { return }
@@ -681,7 +734,7 @@ function Get-WtPlanRows {
     $today = (Get-WtPlanToday).Date
     $bad = [string][char]0xEB90
     $upcoming = [System.Collections.Generic.List[object]]::new(); $past = [System.Collections.Generic.List[object]]::new()
-    foreach ($entry in $script:entries) {
+    foreach ($entry in (Get-WtPlanEntries)) {
         $item = Get-WtPlanShown $entry   # 저장 전이라도 고치는 것 · 들고 있는 것을 보인다
         $title = Get-WtPlanTitle $item
         $row = [pscustomobject]@{ Id = $entry.Id; Title = $title; Sub = ''; Icon = ''; Name = ''; Tip = $null; IsHead = $false; Faint = $title -ceq '제목 없음'; Entry = $entry; Rank = 2; Key = 0L }
@@ -724,7 +777,8 @@ function Get-WtPlanRows {
 function Update-WtPlanList {
     if (-not $script:listUi.Count) { return }
     $rows = @(Get-WtPlanRows)
-    $script:listUi.Head.Count.Text = if ($script:entries.Count) { "  $($script:entries.Count)" } else { '' }
+    $count = @($rows | Where-Object { -not $_.IsHead }).Count
+    $script:listUi.Head.Count.Text = if ($count) { "  $count" } else { '' }
     $script:filling = $true
     try {
         if (-not $script:rows) {
@@ -767,12 +821,13 @@ function Set-WtPlanListFocus {
 function Set-WtPlanButtonMenu($Button, [scriptblock]$Fill, [switch]$Right) {
     $Button.ContextMenu = New-WtHomePinContextMenu
     $Button.Tag = @{ Fill = $Fill; Right = [bool]$Right }
-    $Button.Add_Click({ param($s, $e) & $s.Tag.Fill $s.ContextMenu; if ($s.ContextMenu.Items.Count) { Open-WtButtonMenu $s -Right:$s.Tag.Right } })
+    $Button.Add_Click({ param($s, $e) & $s.Tag.Fill $s.ContextMenu; if ($s.ContextMenu.Items.Count) { Protect-WtPlanMenu $s.ContextMenu (Test-WtPlanByMouse); Open-WtButtonMenu $s -Right:$s.Tag.Right } })
     $Button.Add_ContextMenuOpening({
             param($s, $e)
             & $s.Tag.Fill $s.ContextMenu
             if (-not $s.ContextMenu.Items.Count) { $e.Handled = $true; return }
             # 키보드(Shift+F10)로 열면 WPF가 단추 가운데에 걸쳐 놓아 창 밖으로 나간다. 누를 때와 같은 자리에 연다
+            Protect-WtPlanMenu $s.ContextMenu ($e.CursorLeft -ge 0)
             if ($e.CursorLeft -lt 0) { $e.Handled = $true; Open-WtButtonMenu $s -Right:$s.Tag.Right }
         })
 }
@@ -794,6 +849,7 @@ function New-WtPlanList {
             $row = if ($box) { $box.DataContext } elseif ($e.CursorLeft -lt 0) { $s.SelectedItem }
             if (-not $row -or $row.IsHead) { $e.Handled = $true; return }
             Update-WtPlanListMenu $s.ContextMenu $row
+            Protect-WtPlanMenu $s.ContextMenu ($e.CursorLeft -ge 0)
         })
     $root = [System.Windows.Controls.DockPanel]::new()
     [System.Windows.Controls.DockPanel]::SetDock($head.Root, 'Top')
@@ -858,9 +914,17 @@ function Get-WtPlanShortcut([string]$Id, [string]$Title) { [pscustomobject]@{ Pa
 # 계획서를 연다. 앞 계획서의 열린 칸을 닫고 저장한 뒤다(저장하지 못하면 글을 들고 있는다). -Auto: 사용자가 고른 것이 아니다
 function Open-WtPlanItem([string]$Id, [switch]$Auto) {
     if ($script:planId -ceq $Id -and $script:plan) { return }
-    $entry = Get-WtPlanEntry $Id
-    if (-not $entry) { Select-WtPlanRowAgain; return }
+    if (-not (Get-WtPlanEntry $Id)) { Select-WtPlanRowAgain; return }
     if ($script:plan) { Suspend-WtPlanCurrent }
+    # 앞 계획서를 저장하며 맞췄으면 새것이다. 들고 있는 글이 있는데 고칠 수 없게 바뀌었으면 그 글을 새 계획서로 연다
+    $entry = Get-WtPlanEntry $Id
+    if (-not $entry) { Clear-WtPlanCurrent; Update-WtPlanList; return }
+    if ($entry.State -ne 'ok' -and $script:held.ContainsKey($Id)) {
+        $kept = $script:held[$Id]; $script:held.Remove($Id)
+        $kept.Plan = Copy-WtPlanAsNew $kept.Plan; $Id = [string]$kept.Plan.id
+        $script:held[$Id] = $kept
+        $entry = Get-WtPlanEntry $Id
+    }
     Hide-WtPlanNotice
     $script:planId = $Id
     $script:undo.Clear(); $script:redo.Clear()
@@ -869,8 +933,11 @@ function Open-WtPlanItem([string]$Id, [switch]$Auto) {
     $script:problem = [string]$entry.Problem
     $script:plan = $entry.Item; $script:base = $entry.Item
     if ($script:held.ContainsKey($Id) -and -not $script:readOnly) {
-        $script:plan = $script:held[$Id].Plan; $script:base = $script:held[$Id].Base; $script:dirty = $true; $script:saveError = [string]$script:held[$Id].Error
+        $kept = $script:held[$Id]
+        $script:plan = $kept.Plan; $script:base = $kept.Base; $script:dirty = $true; $script:saveError = [string]$kept.Error
         $script:held.Remove($Id)
+        # 그사이 파일의 것이 바뀌었으면 지금 합친다(앞서 다른 계획서를 저장하며 맞춰 두어 다음 저장은 파일이 바뀐 줄 모른다)
+        if ((Find-WtPlanEntry $Id) -and (Get-WtPlanJson $entry.Item) -cne (Get-WtPlanJson $script:base)) { $script:plan = (Merge-WtWorkplan $kept.Base $kept.Plan $entry.Item).Plan; $script:base = $entry.Item }
     }
     if ($entry.State -eq 'broken') { $script:plan = $null }
     $script:issues = @()
@@ -1068,7 +1135,7 @@ function New-WtPlanView {
     $doc = New-WtPlanDocument -On @{
         Commit = { param($Key, $Value, $Opened, $Last) Complete-WtPlanCell $Key $Value $Opened $Last }
         Cancel = { param($Key, $Opened, $Value, $Last, $Base) Undo-WtPlanCell $Key $Opened $Value $Last $Base }
-        Draft = { $script:typing = $true; Update-WtPlanStatus; foreach ($name in 'Save', 'Check') { $script:timers[$name].Stop(); $script:timers[$name].Start() } }
+        Draft = { $script:typing = -not (Test-WtPlanDateOpen); Update-WtPlanStatus; foreach ($name in 'Save', 'Check') { $script:timers[$name].Stop(); $script:timers[$name].Start() } }
         # 닫을 때 바뀐 것이 없어 알리지 않았어도, 초안으로 넣어 둔 것이 남았으면 저장을 마친다
         Closed = { $script:typing = $false; $script:timers.Save.Stop(); if ($script:dirty -and -not $script:saveError) { [void](Save-WtPlanNow) } else { Update-WtPlanStatus } }
         Save = { param($ByUser) if ($ByUser) { Save-WtPlanByUser } else { Save-WtPlanDraft } }
@@ -1107,8 +1174,8 @@ function New-WtPlanView {
     }
     [System.Windows.Controls.Grid]::SetColumn($side, 1)
     [void]$grid.Children.Add($side)
-    # 트레이로 숨기거나 다른 화면으로 가면 열린 칸의 글을 바로 저장한다 (칸은 열어 둔다)
-    $grid.Add_IsVisibleChanged({ param($s, $e) if (-not $s.IsVisible) { try { Save-WtPlanDraft } catch { Show-WtError $_ '작업계획서 저장' } } else { Update-WtPlanDay } })
+    # 트레이로 숨기거나 다른 화면으로 가면 열린 칸의 글을 바로 저장한다
+    $grid.Add_IsVisibleChanged({ param($s, $e) if (-not $s.IsVisible) { try { Save-WtPlanHidden } catch { Show-WtError $_ '작업계획서 저장' } } else { Update-WtPlanDay } })
 
     $script:ui = @{ Root = $grid; Card = $card; Head = $head; Title = $title; StatusKey = $null; Status = $status; StatusIcon = $statusIcon; StatusText = $statusText; AddStep = $addStep; Docx = $docx; More = $more; StateButton = $null
         Doc = $doc; State = $state; Notice = $notice; NoticeText = $noticeText; NoticeUndo = $undo; Side = $side }
@@ -1126,14 +1193,19 @@ function New-WtPlanView {
 function Update-WtPlanView {
     $script:timers.Day.Start()
     if (-not $script:loaded) { if (-not $script:loadError) { Start-WtPlanLoad }; return }
-    Save-WtPlanDraft   # 열린 칸이 있으면 그 글부터 넣고 파일과 맞춘다
-    try {
-        if ((Get-WtStoreStamp 'workplans') -cne $script:stamp) { if ($script:dirty) { [void](Save-WtPlanNow) } else { Sync-WtPlanStore } }
-        if ($script:dirty) { [void](Save-WtPlanNow) } else { $script:saveError = '' }   # 합치면서 남긴 글
-    } catch { $script:saveError = $_.Exception.Message }
+    # 열린 칸의 글부터 넣고 파일과 맞춘다. 저장은 한 번만 해 본다(응답 없는 공유 폴더에서 탭 진입이 여러 번 기다리지 않게)
+    [void](Use-WtPlanDraft)
+    if ($script:dirty) { [void](Save-WtPlanNow) }
+    else {
+        try {
+            if ((Get-WtStoreStamp 'workplans') -cne $script:stamp) { Sync-WtPlanStore }
+            $script:saveError = ''
+            if ($script:dirty) { [void](Save-WtPlanNow) }   # 합치면서 남긴 글
+        } catch { $script:saveError = $_.Exception.Message }
+    }
     Update-WtPlanStatus
     Update-WtPlanDay
-    if ($script:held.Count) { foreach ($id in @($script:held.Keys)) { [void](Save-WtPlanHeld $id) } }
+    if (-not $script:saveError) { foreach ($id in @($script:held.Keys)) { [void](Save-WtPlanHeld $id) } }
 }
 
 # 날이 바뀌었으면 간격 · 지난 날짜를 다시 센다

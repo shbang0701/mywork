@@ -77,8 +77,8 @@ function Select-WtFramePart([string]$Id, [switch]$Remember, [switch]$NoRefresh, 
 
 # 모듈을 떠날 때의 저장. 저장하지 못하면 셸이 탭을 옮길 때와 같은 것을 묻는다: 다시 시도 · 이동 · 취소. 떠나도 되면 $true
 function Confirm-WtFrameLeave($Part) {
-    while (-not (Save-WtFramePart $Part)) {
-        $choice = Show-WtPendingChoice switch "업무 · $($Part.Title)"
+    while ($where = Save-WtFramePart $Part) {
+        $choice = Show-WtPendingChoice switch "업무 · $where"
         if ($choice -ne 'retry') { return $choice -eq 'proceed' }
     }
     $true
@@ -216,15 +216,19 @@ function Get-WtFrameShortcutTitle([string]$Key) {
 
 # ---- 저장 · 끝내기. 꺼진 탭이어도 부른다 (셸이 그렇게 부른다) -----------------------------------------
 
+# 저장했으면 빈 글, 못 했으면 물음에 보일 이름. 모듈이 @{ Saved; Title }을 주면 그 제목(무엇을 저장하지 못했는지)
 function Save-WtFramePart($Part) {
-    if (-not $Part.SavePending) { return $true }
-    try { (@(& $Part.SavePending) | Select-Object -Last 1) -ne $false }
-    catch { Show-WtError $_ "저장 확인: $($Part.Title)"; $false }
+    if (-not $Part.SavePending) { return '' }
+    $result = $false
+    try { $result = @(& $Part.SavePending) | Select-Object -Last 1 } catch { Show-WtError $_ "저장 확인: $($Part.Title)" }
+    if ($result -is [hashtable]) { if ($result.Saved) { return '' }; if ($result.Title) { return [string]$result.Title } }
+    elseif ($result -ne $false) { return '' }
+    [string]$Part.Title
 }
 
 # 모든 모듈이 저장한다. 하나라도 실패하면 처음 실패한 모듈을 골라 보이고 그 이름을 셸에 알린다 (물음에 보이고, 취소하면 그 화면에 남는다)
 function Save-WtFrameParts {
-    $failed = @(foreach ($p in @(Get-WtPart -Parent $script:tab -All)) { if (-not (Save-WtFramePart $p)) { $p } })
+    $failed = @(foreach ($p in @(Get-WtPart -Parent $script:tab -All)) { $where = Save-WtFramePart $p; if ($where) { @{ Id = $p.Id; Title = $where } } })
     if (-not $failed.Count) { return $true }
     if ($null -eq $script:part -or $script:part.Id -cne $failed[0].Id) { [void](Select-WtFramePart $failed[0].Id -NoSave -All) }
     @{ Saved = $false; Title = $failed[0].Title }

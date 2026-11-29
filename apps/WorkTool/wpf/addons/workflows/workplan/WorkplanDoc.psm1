@@ -8,7 +8,7 @@
 #   Set-WtPlanDocIssues $issues                    오류 바탕을 칠할 자리
 #   Open-WtPlanCell $key [-At …]                   칸을 고치는 칸으로. Close-WtPlanCell로 닫는다
 #   Get-WtPlanDraft                                열린 칸에서 앞서 넣은 뒤로 바뀐 것 @{ Key; Value(바뀐 조각만); Last } (칸 · 커서 · 조합을 건드리지 않는다).
-#                                                  작업 일자는 닫을 때만 넣는다(치다 만 날짜가 저장되지 않게)
+#                                                  작업 일자는 닫을 때 넣는다(치다 만 날짜가 저장되지 않게). 창이 뒤로 갔을 때만 Use-WtPlanDateBehind가 다 친 날짜를 준다
 #   Set-WtPlanDocPlan $plan                        열린 칸의 초안을 저장했다 (아무것도 다시 그리지 않는다)
 #   Sync-WtPlanSession $old $new                   바깥에서 바뀐 것을 합쳤다: Esc · 실행 취소가 되돌릴 값을 바깥 값으로 (열린 글은 건드리지 않는다)
 #
@@ -36,6 +36,7 @@ $script:doc = $null
 $script:firstRows = 8          # 첫 화면에 바로 그리는 단계 수. 나머지는 한가할 때 나눠 그린다
 $script:textInset = 2          # 글 상자(TextBox) 안 글자가 안쪽 여백에서 더 들어가는 폭(WPF 기본)
 $script:imePending = $null     # 조합 중에 온 키의 뒤처리 @{ Session; Kind }
+$script:menuGuard = $null      # 키보드로 연 메뉴 @{ Menu; At; Seen; Timer }
 $script:phases = @('사전', '작업', '사후')
 $script:kinds = @('정기', '긴급', '기타')
 $script:stepRef = [regex]::new('\{단계:([a-z0-9]{4,12})\}')
@@ -112,7 +113,7 @@ function New-WtPlanDocument([hashtable]$On) {
         Root = $root; Scroll = $scroll; Paper = $paper; Flow = $flow; Over = $over; Grip = $grip; Plus = $plus; Line = $line
         On = $(if ($On) { $On } else { @{} }); Plan = $null; Numbers = $null; ReadOnly = $false; DateText = ''
         Cells = [System.Collections.Specialized.OrderedDictionary]::new([StringComparer]::Ordinal); Rows = [System.Collections.Generic.Dictionary[string, object]]::new([StringComparer]::Ordinal)
-        Steps = $null; Kinds = @(); Bad = @{}; Edit = $null; Building = $false; Built = 0; Tail = $null; ShownDate = ''; ShownNumbers = $null; Draws = 0; Drag = $null; DragTimer = $null; Current = ''; Room = 8
+        Steps = $null; Kinds = @(); Bad = @{}; Edit = $null; Building = $false; Built = 0; Tail = $null; ShownDate = ''; ShownNumbers = $null; PlusAt = $null; Draws = 0; Drag = $null; DragTimer = $null; Current = ''; Room = 8
     }
     Set-WtPlanColumns $root
     if (-not $script:scaleHandler) {
@@ -124,7 +125,7 @@ function New-WtPlanDocument([hashtable]$On) {
     $scroll.Add_ScrollChanged({ param($s, $e) if ($e.VerticalChange -and $script:doc.Edit) { Move-WtPlanSuggest $script:doc.Edit } })
     # 칸 밖의 빈 자리를 눌러도 열린 칸을 닫는다 (포커스를 받지 않는 자리라 포커스 이동이 오지 않는다). 스크롤 막대는 칸을 연 채 쓴다
     $root.Add_PreviewMouseDown({ param($s, $e) if ($script:doc.Edit -and -not (Test-WtPlanInside $e.OriginalSource $script:doc.Edit) -and -not (Test-WtPlanScrollBar $e.OriginalSource)) { Close-WtPlanCell -Focus } })
-    $plus.Add_Click({ param($s, $e) Invoke-WtPlanOn 'Act' 'insert', ([int]$s.Tag) })
+    $plus.Add_Click({ Invoke-WtPlanOn 'Act' 'insert', $script:doc.PlusAt })
     $plus.Add_MouseEnter({ Set-WtPlanLine ([int]$script:doc.Plus.Tag) })
     $plus.Add_MouseLeave({ if (-not $script:doc.Drag) { $script:doc.Line.Visibility = 'Collapsed' } })
     $grip.Add_DragStarted({ param($s, $e) Start-WtPlanDrag ([string]$s.Tag) })
@@ -141,13 +142,15 @@ function New-WtPlanDocument([hashtable]$On) {
             param($s, $e)
             $byMouse = $e.CursorLeft -ge 0
             $phase = Find-WtPlanPhase $e.OriginalSource
-            if ($phase -and $phase.ContextMenu) { Update-WtPlanPhaseMenu $phase; return }   # 그 단추의 메뉴가 열린다
+            if ($phase -and $phase.ContextMenu) { Update-WtPlanPhaseMenu $phase; Protect-WtPlanMenu $phase.ContextMenu $byMouse; return }   # 그 단추의 메뉴가 열린다
             Update-WtPlanMenu $s.ContextMenu $e.OriginalSource $byMouse
             if (-not $s.ContextMenu.Items.Count) { $e.Handled = $true; return }
-            # 키보드로 열면 고른 칸에 연다 (문서는 길어서 가운데가 화면 밖일 수 있다)
+            # 키보드로 열면 고른 칸 아래에 연다 (문서는 길어서 가운데가 화면 밖일 수 있다)
             $place = [System.Windows.Rect]::Empty
             if (-not $byMouse -and $e.OriginalSource -is [System.Windows.UIElement]) { try { $place = [System.Windows.Rect]::new($e.OriginalSource.TranslatePoint([System.Windows.Point]::new(0, 0), $s), $e.OriginalSource.RenderSize) } catch { } }
             [System.Windows.Controls.ContextMenuService]::SetPlacementRectangle($s, $place)
+            if ($byMouse) { $s.ClearValue([System.Windows.Controls.ContextMenuService]::PlacementProperty) } else { [System.Windows.Controls.ContextMenuService]::SetPlacement($s, 'Bottom') }
+            Protect-WtPlanMenu $s.ContextMenu $byMouse
         })
     $root
 }
@@ -173,6 +176,31 @@ function New-WtPlanCell([string]$Key, $Spec, $Slot, [string]$StepId, [string]$La
     Set-WtPlanCellView $cell
     $cell
 }
+
+<#
+키보드로 연 메뉴를 지킨다: 멈춰 있는 마우스 밑에 메뉴가 뜨면 WPF가 그 줄을 먼저 골라, ↓ ↓ Enter가 엉뚱한 것(삭제)을 누른다.
+마우스가 실제로 움직일 때까지 메뉴가 마우스를 보지 않게 한다. 메뉴를 열기 직전에 부른다(마우스로 열면 그대로)
+#>
+function Protect-WtPlanMenu($Menu, [bool]$ByMouse) {
+    if ($script:menuGuard) { $script:menuGuard.Timer.Stop(); $script:menuGuard.Menu.IsHitTestVisible = $true; $script:menuGuard = $null }
+    if ($ByMouse) { return }
+    $Menu.IsHitTestVisible = $false
+    $timer = [System.Windows.Threading.DispatcherTimer]::new()
+    $timer.Interval = [TimeSpan]::FromMilliseconds(40)
+    $timer.Add_Tick({ Step-WtPlanMenuGuard })
+    $script:menuGuard = @{ Menu = $Menu; At = (Get-WtPlanPointer); Seen = $false; Timer = $timer }
+    $timer.Start()
+}
+function Get-WtPlanPointer { [System.Windows.Input.Mouse]::GetPosition($script:doc.Root) }
+function Step-WtPlanMenuGuard {
+    $guard = $script:menuGuard
+    if (-not $guard) { return }
+    if ($guard.Menu.IsOpen) { $guard.Seen = $true }
+    if ((Get-WtPlanPointer) -eq $guard.At -and ($guard.Menu.IsOpen -or -not $guard.Seen)) { return }
+    Protect-WtPlanMenu $guard.Menu $true
+}
+# 방금 쓴 것이 키보드인지 (단추를 Enter · Space로 눌러 연 메뉴)
+function Test-WtPlanByMouse { [System.Windows.Input.InputManager]::Current.MostRecentInputDevice -isnot [System.Windows.Input.KeyboardDevice] }
 
 function Test-WtPlanScrollBar($Element) {
     $node = $Element
@@ -540,10 +568,11 @@ function Set-WtPlanDateView($Cell, $State) {
     $Cell.Date.Frame.Visibility = $shown; $Cell.Date.Side.Visibility = $shown
 }
 
-# 고치는 동안: 읽은 날짜면 요일과 지난 날짜 오류를 바로 보인다. 못 읽는 글은 닫을 때 알린다(-Strict)
+# 고치는 동안: 읽은 날짜면 요일과 지난 날짜 오류를 바로 보인다. 못 읽는 글은 닫을 때 알린다(-Strict).
+# 해 없는 날짜는 칠 때의 오늘(Session.Today)로 읽는다: 자정을 넘겨 닫아도 보던 날짜다. 지난 날짜인지는 지금의 오늘로 본다
 function Update-WtPlanDateEdit($Session, [switch]$Strict) {
     $today = (Get-WtPlanDocToday).Date
-    $read = ConvertFrom-WtWorkplanDateInput $Session.Box.Text $today
+    $read = ConvertFrom-WtWorkplanDateInput $Session.Box.Text $Session.Today
     $message = ''
     if ($null -ne $read.Date) {
         $past = $read.Date -lt $today -and -not ($script:doc.Plan.builds.Count -gt 0)
@@ -578,6 +607,7 @@ function Update-WtPlanDocument($Plan, [string[]]$Only) {
             if (-not $cell) { continue }
             Set-WtPlanCellView $cell -IfChanged
             if ($cell.Step) { $doc.Rows[$cell.Step].Step = Get-WtPlanCellStep $cell }
+            elseif ($key -ceq 'date' -and $doc.Edit -and $doc.Edit.Cell.Kind -eq 'date') { [void](Update-WtPlanDateEdit $doc.Edit) }   # 날이 바뀌었다
         }
         if ($Only -ccontains 'kindText') { Update-WtPlanKinds }
         return
@@ -625,6 +655,7 @@ function Update-WtPlanDocument($Plan, [string[]]$Only) {
     }
     foreach ($step in $Plan.steps) { $doc.Rows[$step.id].Step = $step }
     $doc.ShownDate = [string]$Plan.date; $doc.ShownNumbers = $doc.Numbers
+    if ($doc.Current -and -not $doc.Numbers.ContainsKey($doc.Current)) { Set-WtPlanCurrent '' }
     Update-WtPlanKinds
     if ($doc.Edit) { if ($doc.Edit.Cell.Slot.Visibility -eq 'Visible') { Update-WtPlanSessionNumbers $doc.Edit } else { Close-WtPlanCell } }
 }
@@ -740,7 +771,7 @@ function Open-WtPlanCell([string]$Key, $At, [switch]$NoFocus) {
     $isDate = $cell.Kind -eq 'date'
     $root = (Get-WtStyleDictionary)[$(if ($isDate) { 'Plan.DateEditor' } else { 'Plan.Editor' })].LoadContent()
     $session = @{ Cell = $cell; Root = $root; Box = $root.FindName('Box'); Frame = $root.FindName('Frame'); Marks = $root.FindName('Marks'); Title = $null; Text = $null
-        Base = $null; Opened = $null; Last = $null; OpenedText = ''; Objects = $null; Before = ''; Composing = $false; Refilter = $false; Renumber = $false; Renumbering = $false; Canceled = $false
+        Base = $null; Opened = $null; Last = $null; OpenedText = ''; Objects = $null; Before = ''; Composing = $false; Refilter = $false; Renumber = $false; Renumbering = $false; Canceled = $false; Picking = $false; Today = (Get-WtPlanDocToday).Date; TypedAt = 0L
         Closing = $false; Closed = $false; Final = $null; Suggest = $null; Dismissed = -1; Menu = $null; Picker = $null; MarksQueued = $false; Touched = $false }
     $box = $session.Box
     $many = $cell.Kind -in 'many', 'body'
@@ -829,7 +860,7 @@ function ConvertFrom-WtPlanBox($Session, [string]$BoxText) {
     $text = $BoxText.Replace("`r`n", "`n").Replace("`r", "`n")
     switch ($Session.Cell.Kind) {
         'date' {
-            $read = ConvertFrom-WtWorkplanDateInput $text (Get-WtPlanDocToday)
+            $read = ConvertFrom-WtWorkplanDateInput $text $Session.Today
             if ($read.Empty) { return '' }
             if ($null -eq $read.Date) { return $null }
             return ConvertTo-WtDateText $read.Date
@@ -840,7 +871,14 @@ function ConvertFrom-WtPlanBox($Session, [string]$BoxText) {
             $rest = if ($cut -lt 0) { '' } else { $text.Substring($cut + 1) }
             $objects = [object[]]::new([Math]::Max(0, $Session.Objects.Count - 1))
             if ($objects.Count) { [Array]::Copy($Session.Objects, 1, $objects, 0, $objects.Count) }
-            $lines = if ($cut -lt 0) { @() } else { ConvertFrom-WtWorkplanEdit $Session.Text $rest $objects }
+            # 이름 아래 빈 줄 하나도 줄이다
+            $lines = if ($cut -lt 0) { @() } elseif ($rest.Length) { ConvertFrom-WtWorkplanEdit $Session.Text $rest $objects }
+            else {
+                $blank = if ($objects.Count -and $null -ne $objects[0]) { Copy-WtItem $objects[0] } else { [pscustomobject]@{ text = '' } }
+                if ([string]$blank.text) { Set-WtField $blank 'text' '' }
+                if ($blank.command -is [bool] -and $blank.command -eq (Test-WtWorkplanCommand '')) { $blank.PSObject.Properties.Remove('command') }
+                $blank
+            }
             return @{ Title = (ConvertFrom-WtWorkplanEdit $Session.Title $head); Lines = @($lines) }
         }
         default {
@@ -864,17 +902,39 @@ function Get-WtPlanDraft {
     @{ Key = $session.Cell.Key; Value = $change; Last = $last }
 }
 
-# 작업 일자 칸에 아직 넣지 않은 글이 있다
-function Test-WtPlanDateTyping { $session = $script:doc.Edit; [bool]($session -and $session.Cell.Kind -eq 'date' -and $session.Box.Text -cne $session.OpenedText) }
+function Test-WtPlanDateOpen { [bool]($script:doc.Edit -and $script:doc.Edit.Cell.Kind -eq 'date') }
+# 작업 일자 칸에 아직 넣지 않은 글이 있다(못 읽는 글 포함)
+function Test-WtPlanDateTyping {
+    $session = $script:doc.Edit
+    if (-not $session -or $session.Cell.Kind -ne 'date' -or $session.Box.Text -ceq $session.OpenedText) { return $false }
+    $value = ConvertFrom-WtPlanBox $session $session.Box.Text
+    $null -eq $value -or $value -cne $session.Last
+}
 
-# 열린 칸 @{ Key; Step; Touched(친 글이 있다) }. 없으면 $null
+<#
+창이 뒤로 갔다(포커스가 아무 데도 없음): 작업 일자 칸은 열어 둔 채, 다 친 날짜면 닫은 것처럼 넣을 것 @{ Value; Opened; Last }을 준다.
+  다 친 날짜: 더 이어 칠 수 없고(2026-12-3 · 12/1은 치는 중일 수 있다) 마지막으로 친 지 1초가 지난 것. 아직 1초 전이면 @{ Wait = $true }
+  준 뒤에는 그 날짜에서 새로 연 것으로 본다: Esc는 그 날짜로, 실행 취소 한 번이 그 앞 날짜로 돌아간다
+#>
+function Use-WtPlanDateBehind {
+    $session = $script:doc.Edit
+    if ($null -ne [System.Windows.Input.Keyboard]::FocusedElement -or -not (Test-WtPlanDateTyping)) { return }
+    if (-not (Test-WtWorkplanDateWhole $session.Box.Text $session.Today)) { return }
+    if ([Environment]::TickCount64 - $session.TypedAt -lt 1000) { return @{ Wait = $true } }
+    $done = @{ Wait = $false; Value = (ConvertFrom-WtPlanBox $session $session.Box.Text); Opened = $session.Opened; Last = $session.Last }
+    $session.Base = $done.Value; $session.Opened = $done.Value; $session.Last = $done.Value
+    $session.OpenedText = $session.Box.Text
+    $done
+}
+
+# 열린 칸 @{ Key; Step; Base(처음 글의 값); Touched(친 글이 있다) }. 없으면 $null
 function Get-WtPlanOpenCell {
     $session = $script:doc.Edit
     if (-not $session) { return }
     $touched = if ($session.Composing) { $true }
     elseif ($session.Cell.Kind -eq 'date') { Test-WtPlanDateTyping }
     else { $null -ne (Get-WtPlanChange $session.Base (ConvertFrom-WtPlanBox $session $session.Box.Text)) }
-    @{ Key = $session.Cell.Key; Step = $session.Cell.Step; Touched = $touched }
+    @{ Key = $session.Cell.Key; Step = $session.Cell.Step; Kind = $session.Cell.Kind; Base = $session.Base; Touched = $touched }
 }
 
 # 바깥에서 바뀐 것을 합쳤다($Old → $New: 파일에 있던 것 → 지금 파일의 것). 열린 글은 그대로 두고, Esc · 실행 취소가 되돌릴 값만 바깥 값으로 맞춘다
@@ -951,8 +1011,7 @@ function Close-WtPlanCell([switch]$Cancel, [switch]$Focus, [switch]$Silent) {
     $doc.Edit = $null
     $session.Closed = $true
     $value = ConvertFrom-WtPlanBox $session $text
-    if ($Cancel) { $doc.DateText = ''; Invoke-WtPlanOn 'DateText' '' }
-    elseif ($cell.Kind -eq 'date' -and -not $Silent) { $doc.DateText = if ($null -eq $value) { $text.Trim() } else { '' }; Invoke-WtPlanOn 'DateText' $doc.DateText }
+    if ($cell.Kind -eq 'date' -and -not $Silent) { $doc.DateText = if ($null -eq $value -and -not $Cancel) { $text.Trim() } else { '' }; Invoke-WtPlanOn 'DateText' $doc.DateText }
     if ([object]::ReferenceEquals($cell.Slot.Child, $session.Root)) { $cell.Slot.Child = $cell.View }
     try {
         if (-not $Silent -and ($Cancel -or $null -ne $value)) {
@@ -1056,7 +1115,7 @@ function Stop-WtPlanComposing($Session) {
 function Update-WtPlanBoxObjects($Session, $Change) {
     $before = $Session.Before; $after = $Session.Box.Text
     $Session.Before = $after
-    if ($null -eq $Session.Objects) { return }
+    if ($null -eq $Session.Objects -or $Session.Renumbering) { return }   # 번호만 다시 쓰면 줄은 그대로다
     $one = if ($Change.Changes.Count -eq 1) { @($Change.Changes)[0] }
     if ($one -and $before.Length - $one.RemovedLength + $one.AddedLength -eq $after.Length -and $one.Offset + $one.RemovedLength -le $before.Length) { $offset = $one.Offset; $removed = $one.RemovedLength; $added = $one.AddedLength }
     else {
@@ -1079,7 +1138,7 @@ function Invoke-WtPlanBoxChanged($Session, $Change) {
     if ($Session.Dismissed -ge 0) { foreach ($c in $Change.Changes) { if ($c.Offset -le $Session.Dismissed) { $Session.Dismissed += $c.AddedLength - $c.RemovedLength } } }
     if ($Session.Renumbering) { return }   # 번호만 다시 쓴 것은 고친 것이 아니다
     $Session.Touched = $true
-    if ($Session.Cell.Kind -eq 'date') { [void](Update-WtPlanDateEdit $Session) }
+    if ($Session.Cell.Kind -eq 'date') { $Session.Today = (Get-WtPlanDocToday).Date; $Session.TypedAt = [Environment]::TickCount64; [void](Update-WtPlanDateEdit $Session) }
     else {
         Request-WtPlanMarks $Session
         Request-WtPlanCaret $Session
@@ -1102,7 +1161,7 @@ function Complete-WtPlanComposition {
 
 # 칸 밖으로 포커스가 나갔다. 창이 뒤로 갔을 뿐이면(새 포커스 없음) 열어 둔 채 저장만 한다
 function Invoke-WtPlanBoxLeave($Session, $NewFocus) {
-    if ($Session.Closing -or $Session.Closed -or -not [object]::ReferenceEquals($script:doc.Edit, $Session)) { return }
+    if ($Session.Closing -or $Session.Closed -or $Session.Picking -or -not [object]::ReferenceEquals($script:doc.Edit, $Session)) { return }
     if ($null -eq $NewFocus -or ($Session.Menu -and $Session.Menu.IsOpen) -or (Test-WtPlanInside $NewFocus $Session)) { if ($Session.Renumber) { Update-WtPlanSessionNumbers $Session }; Invoke-WtPlanOn 'Save' $false; return }
     Close-WtPlanCell
 }
@@ -1124,11 +1183,13 @@ function Complete-WtPlanImePending {
         'save' { Save-WtPlanCell $session }
         { $_ -in 'Up', 'Down' } { Complete-WtPlanComposition; if ($session.Suggest -and $session.Suggest.Open) { [void](Invoke-WtPlanSuggestKey $session $p.Key $false $false $false) } }
         'suggest' {
-            # 입력기가 넣은 줄바꿈 · 탭을 빼고, 확정된 글로 거른 뒤 고른 것을 넣는다. 거른 것이 없으면 글은 그대로다
+            # 확정된 글로 거른다. 고를 것이 있으면 입력기가 이어 넣은 줄바꿈 · 탭을 빼고 넣고, 없으면 글을 그대로 둔다(줄바꿈도)
             $box = $session.Box
             $i = $box.CaretIndex
-            $cut = if ($i -ge 2 -and $box.Text.Substring($i - 2, 2) -ceq "`r`n") { 2 } elseif ($i -ge 1 -and $box.Text[$i - 1] -eq "`t") { 1 } else { 0 }
-            if ($cut -and $box.Text.Length -gt $p.Text.Length) { $box.Select($i - $cut, $cut); $box.SelectedText = ''; $box.Select($i - $cut, 0) }
+            $cut = if ($box.Text.Length -le $p.Text.Length) { 0 } elseif ($i -ge 2 -and $box.Text.Substring($i - 2, 2) -ceq "`r`n") { 2 } elseif ($i -ge 1 -and $box.Text[$i - 1] -eq "`t") { 1 } else { 0 }
+            $context = Get-WtPlanSuggestContext $session ($i - $cut)
+            $items = if ($cut -and $context -and $context.Start -ne $session.Dismissed) { Get-WtPlanSuggestItems $session $context.Query }
+            if ($items) { $box.Select($i - $cut, $cut); $box.SelectedText = ''; $box.Select($i - $cut, 0) }
             Complete-WtPlanComposition
             if ($session.Suggest -and $session.Suggest.Open) { Complete-WtPlanSuggest $session $session.Suggest.List.SelectedItem }
         }
@@ -1154,7 +1215,11 @@ function Invoke-WtPlanBoxKey($Session, $KeyArgs) {
         $open = $Session.Suggest -and $Session.Suggest.Open
         $imeKey = $KeyArgs.ImeProcessedKey
         switch ($imeKey) {
-            'Return' { if ($open -and -not $ctrl) { Add-WtPlanImePending $Session 'suggest' $imeKey } elseif ($ctrl -or $one) { Add-WtPlanImePending $Session 'close' $imeKey } }
+            'Return' {
+                if ($alt) { }
+                elseif ($open -and -not $ctrl -and -not $shift) { Add-WtPlanImePending $Session 'suggest' $imeKey }
+                elseif ($ctrl -or ($one -and -not $shift)) { Add-WtPlanImePending $Session 'close' $imeKey }
+            }
             'Tab' { if (-not $ctrl -and -not $alt) { Add-WtPlanImePending $Session $(if ($open -and -not $shift) { 'suggest' } elseif ($shift) { 'prev' } else { 'next' }) $imeKey } }
             { $_ -in 'Up', 'Down' } { if ($open -and -not $ctrl -and -not $alt -and -not $shift) { Add-WtPlanImePending $Session ([string]$imeKey) $imeKey } }
             'S' { if ($ctrl -and -not $alt) { Add-WtPlanImePending $Session 'save' $imeKey } }
@@ -1209,7 +1274,7 @@ function Open-WtPlanPicker($Session) {
         $Session.Picker.Popup.Tag = $Session
         $Session.Picker.Popup.Add_Closed({ param($s, $e) if (-not $s.Tag.Closed -and -not $s.Tag.Closing) { [void]$s.Tag.Box.Focus() } })
     }
-    $read = ConvertFrom-WtWorkplanDateInput $Session.Box.Text (Get-WtPlanDocToday)
+    $read = ConvertFrom-WtWorkplanDateInput $Session.Box.Text $Session.Today
     Open-WtDayPicker $Session.Picker $read.Date (Get-WtPlanDocToday)
 }
 
@@ -1277,10 +1342,9 @@ function Show-WtPlanCaret($Session) {
 # ---- @ 메뉴 ------------------------------------------------------------------------------------
 
 # 커서 앞이 같은 줄의 @로 시작하는 글이면 @{ Start(@ 자리); Query }
-function Get-WtPlanSuggestContext($Session) {
+function Get-WtPlanSuggestContext($Session, [int]$Caret = $Session.Box.CaretIndex) {
     $box = $Session.Box
     if ($box.SelectionLength) { return }
-    $caret = $box.CaretIndex
     $from = if ($caret -gt 0) { $box.Text.LastIndexOf("`n", $caret - 1) + 1 } else { 0 }
     $match = $script:suggestQuery.Match($box.Text.Substring($from, $caret - $from))
     if ($match.Success) { @{ Start = $from + $match.Index; Query = $match.Groups[1].Value } }
@@ -1387,8 +1451,8 @@ function Get-WtPlanSuggestUi($Session) {
 # 마우스로 골랐다. 목록은 포커스를 받지 않아 조합이 이어지므로, 포커스를 잠깐 떼어 조합을 끝낸 뒤 @ 글 전체를 바꾼다
 function Select-WtPlanSuggest($Session, $Item) {
     if ($Session.Composing) {
-        [System.Windows.Input.Keyboard]::ClearFocus()
-        [void]$Session.Box.Focus()
+        $Session.Picking = $true   # 포커스를 떼는 동안 중간 글(@패)을 저장하지 않는다
+        try { [System.Windows.Input.Keyboard]::ClearFocus(); [void]$Session.Box.Focus() } finally { $Session.Picking = $false }
         $Session.Composing = $false
         if ($Session.Renumber) { Update-WtPlanSessionNumbers $Session }
     }
@@ -1437,7 +1501,7 @@ function Add-WtPlanBoxMenu($Session) {
     $menu.Tag = $Session
     $Session.Menu = $menu
     $Session.Box.ContextMenu = $menu
-    $Session.Box.Add_ContextMenuOpening({ param($s, $e) Hide-WtPlanSuggest $s.Tag; Update-WtPlanBoxMenu $s.Tag })
+    $Session.Box.Add_ContextMenuOpening({ param($s, $e) Hide-WtPlanSuggest $s.Tag; Update-WtPlanBoxMenu $s.Tag; Protect-WtPlanMenu $s.ContextMenu ($e.CursorLeft -ge 0) })
     $menu.Add_Closed({ param($s, $e) if (-not $s.Tag.Closed) { [void]$s.Tag.Box.Focus() } })
 }
 function Initialize-WtPlanBoxMenu($Session) {
@@ -1509,6 +1573,9 @@ function Invoke-WtPlanBoxAction($Session, [string]$Action) {
             # 열린 글은 그대로 두고 그 줄이 든 것에만 표시를 남긴다. 자동과 같은지는 닫을 때의 글로 가린다
             $marked = Copy-WtItem (ConvertFrom-WtPlanBox $Session $box.Text).Lines[$line.Index]
             Set-WtField $marked 'command' ($Action -eq 'command')
+            # 이 줄이 이어받던 원본은 이제 없는 것이다(같은 글을 새로 친 줄에 옛 표시가 붙지 않게)
+            $source = $Session.Objects[$line.Index + 1]
+            if ($null -ne $source) { $Session.Text.Lines = @($Session.Text.Lines | Where-Object { -not [object]::ReferenceEquals($_, $source) }) }
             $Session.Objects[$line.Index + 1] = $marked
             $Session.Touched = $true
             Invoke-WtPlanOn 'Draft'
@@ -1548,6 +1615,7 @@ function Open-WtPlanPhaseMenu($Button) {
     $Button.ContextMenu.Tag = $Button
     $Button.ContextMenu.Add_Closed({ param($s, $e) if ([object]::ReferenceEquals($s.Tag.ContextMenu, $s)) { $s.Tag.ContextMenu = $null } })   # 남겨 두면 다음 우클릭이 옛 메뉴를 연다
     Update-WtPlanPhaseMenu $Button
+    Protect-WtPlanMenu $Button.ContextMenu (Test-WtPlanByMouse)
     Open-WtButtonMenu $Button
 }
 function Update-WtPlanPhaseMenu($Button) {
@@ -1638,6 +1706,7 @@ function Update-WtPlanHandles([double]$X, [double]$Y) {
     $doc.Grip.Visibility = 'Visible'
     if (-not $near) { $doc.Plus.Visibility = 'Collapsed'; $doc.Line.Visibility = 'Collapsed'; return }
     $doc.Plus.Tag = $edge
+    $doc.PlusAt = if ($edge -lt $doc.Plan.steps.Count) { @{ Before = $doc.Plan.steps[$edge].id } } else { @{ After = $doc.Plan.steps[$doc.Plan.steps.Count - 1].id } }   # 누르기 전에 순서가 바뀌어도 그 단계 옆
     [System.Windows.Controls.Canvas]::SetLeft($doc.Plus, -24); [System.Windows.Controls.Canvas]::SetTop($doc.Plus, $edges[$edge] - 12)
     $doc.Plus.Visibility = 'Visible'
 }
@@ -1742,4 +1811,4 @@ function Show-WtPlanStep([string]$Id, [switch]$NoFocus) {
 }
 
 Export-ModuleMember -Function New-WtPlanDocument, Set-WtPlanDocument, Set-WtPlanDocPlan, Update-WtPlanDocument, Set-WtPlanDocIssues, Open-WtPlanCell, Close-WtPlanCell,
-    Get-WtPlanDraft, Get-WtPlanOpenCell, Test-WtPlanDateTyping, Sync-WtPlanSession, Get-WtPlanValueKey, Get-WtPlanValueAt, Get-WtPlanChange, Test-WtPlanFocusLost, Get-WtPlanDocument, Get-WtPlanFieldLabel, Get-WtPlanIssueKey, Get-WtPlanIssueLine, Set-WtPlanLineCommand, Show-WtPlanCell, Show-WtPlanStep, Restore-WtPlanFocus, Complete-WtPlanBuild
+    Get-WtPlanDraft, Get-WtPlanOpenCell, Test-WtPlanDateOpen, Test-WtPlanDateTyping, Use-WtPlanDateBehind, Protect-WtPlanMenu, Test-WtPlanByMouse, Sync-WtPlanSession, Get-WtPlanValueKey, Get-WtPlanValueAt, Get-WtPlanChange, Test-WtPlanFocusLost, Get-WtPlanDocument, Get-WtPlanFieldLabel, Get-WtPlanIssueKey, Get-WtPlanIssueLine, Set-WtPlanLineCommand, Show-WtPlanCell, Show-WtPlanStep, Restore-WtPlanFocus, Complete-WtPlanBuild

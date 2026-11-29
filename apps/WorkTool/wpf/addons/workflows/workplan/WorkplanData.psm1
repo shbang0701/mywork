@@ -29,7 +29,7 @@
 
     화면이 쓰는 것: Find-WtWorkplanEditTokens(고치는 글의 자리표 자리) · ConvertTo-WtWorkplanEditOffset(저장한 글 자리 → 고치는 글 자리) ·
     Get-WtWorkplanEditMoves(열린 글의 번호를 새 순서로) · Move-WtWorkplanEditObjects(줄마다 든 명령 표시를 글을 따라 옮김) · Test-WtWorkplanConvert(한꺼번에 바꿀 것이 있는지) ·
-    ConvertFrom-WtWorkplanDateInput(작업 일자 칸의 글) · Merge-WtWorkplan(두 곳에서 고친 것 합치기) · Get-WtWorkplanChecks · Get-WtWorkplanCounts ·
+    ConvertFrom-WtWorkplanDateInput(작업 일자 칸의 글) · Test-WtWorkplanDateWhole(더 이어 칠 수 없는 날짜 글인지) · Merge-WtWorkplan(두 곳에서 고친 것 합치기) · Get-WtWorkplanChecks · Get-WtWorkplanCounts ·
     Get-WtWorkplanReferences. 저장 · 지우기 · 되살리기의 -Background는 화면이 기다리지 않는 쓰기(Storage)다.
 
 .EXAMPLE
@@ -613,6 +613,14 @@ function ConvertFrom-WtWorkplanDateInput([string]$Text, [Parameter(Mandatory)][d
     $result
 }
 
+# 다 친 날짜 글인지: 읽히고, 뒤에 숫자를 하나 더 쳐도 다른 날짜가 되지 않는다(2026-12-3 · 12/1은 2026-12-30 · 12/15를 치는 중일 수 있다)
+function Test-WtWorkplanDateWhole([string]$Text, [Parameter(Mandatory)][datetime]$Today) {
+    $clean = $Text.Trim()
+    if ($null -eq (ConvertFrom-WtWorkplanDateInput $clean $Today).Date) { return $false }
+    foreach ($digit in 0..9) { if ($null -ne (ConvertFrom-WtWorkplanDateInput "$clean$digit" $Today).Date) { return $false } }
+    $true
+}
+
 # ---- 합치기 ------------------------------------------------------------------------------------
 
 <#
@@ -1021,6 +1029,6 @@ function Get-WtWorkplanFileName($Plan, [string[]]$Existing) {
 Export-ModuleMember -Function New-WtWorkplan, Copy-WtWorkplan, Get-WtWorkplanStore, Save-WtWorkplan, Remove-WtWorkplan, Restore-WtWorkplan,
     Get-WtWorkplanGroup, Get-WtWorkplanNumbers, Add-WtWorkplanStep, Move-WtWorkplanStep, Remove-WtWorkplanStep,
     Split-WtWorkplanText, Test-WtWorkplanCommand, ConvertTo-WtWorkplanEdit, ConvertFrom-WtWorkplanEdit, Find-WtWorkplanEditTokens,
-    ConvertTo-WtWorkplanEditOffset, Get-WtWorkplanEditMoves, Move-WtWorkplanEditObjects, ConvertFrom-WtWorkplanDateInput, Merge-WtWorkplan, Find-WtWorkplanIssues,
+    ConvertTo-WtWorkplanEditOffset, Get-WtWorkplanEditMoves, Move-WtWorkplanEditObjects, ConvertFrom-WtWorkplanDateInput, Test-WtWorkplanDateWhole, Merge-WtWorkplan, Find-WtWorkplanIssues,
     Get-WtWorkplanChecks, Get-WtWorkplanCounts, Get-WtWorkplanReferences,
     Set-WtWorkplanAllowed, Test-WtWorkplanConvert, Convert-WtWorkplanIssue, Get-WtWorkplanFileName
