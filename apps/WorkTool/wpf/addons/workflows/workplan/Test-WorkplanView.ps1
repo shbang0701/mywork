@@ -46,9 +46,9 @@ function Get-WtTestPlanJson($Value) { ConvertTo-Json -InputObject $Value -Depth 
 try {
     # ---- 화면 없이: 작업 일자 글 · 고치는 글의 자리 · 합치기 -------------------------------------------
     $read = { param($text) $r = ConvertFrom-WtWorkplanDateInput $text $today; if ($r.Empty) { '빈' } elseif ($null -eq $r.Date) { '못 읽음' } else { ConvertTo-WtDateText $r.Date } }
-    $forms = @('2026-12-04', '20261204', '12/4', '12-4', ' 2026/12/4 ', '2026.12.04', '', '   ', '12/45', '2026-13-01', '내일', '2026-12', '2/29' | ForEach-Object { & $read $_ }) -join ','
-    Assert-WtTest '작업 일자 글: 네 꼴과 앞뒤 띄어쓰기를 읽고(해가 없으면 올해), 없는 날 · 날짜 아닌 글은 못 읽는다' (
-        $forms -ceq '2026-12-04,2026-12-04,2026-12-04,2026-12-04,2026-12-04,2026-12-04,빈,빈,못 읽음,못 읽음,못 읽음,못 읽음,못 읽음') $forms
+    $forms = @('2026-12-04', '20261204', '12/4', '12-4', ' 2026/12/4 ', '2026.12.04', '', '   ', '12/45', '2026-13-01', '내일', '2026-12', '2/29', '1204', '2026', '124' | ForEach-Object { & $read $_ }) -join ','
+    Assert-WtTest '작업 일자 글: 다섯 꼴과 앞뒤 띄어쓰기를 읽고(해가 없으면 올해), 없는 날 · 날짜 아닌 글은 못 읽는다' (
+        $forms -ceq '2026-12-04,2026-12-04,2026-12-04,2026-12-04,2026-12-04,2026-12-04,빈,빈,못 읽음,못 읽음,못 읽음,못 읽음,못 읽음,2026-12-04,못 읽음,못 읽음') $forms
     $plan = New-WtTestPlan '계획' '2026-12-04' (Get-WtTestSteps)
     $edit = ConvertTo-WtWorkplanEdit -Plan $plan -Text '{작업일8} {단계:b2c3} {단계:zzzz} {현장} [   ]'
     $tokens = @(Find-WtWorkplanEditTokens $edit "$($edit.Text) {9단계} `${요일} {3}")
@@ -409,6 +409,7 @@ try {
     # 안 뜨는 때
     [void](Open-WtTestCell 'impact'); (Get-WtTestBox).Text = ''
     $quiet = @(foreach ($text in 'user@', 'root1@', '관리자@', 'a.b@', '10.0.0.10@') { (Get-WtTestBox).Text = ''; Add-WtTestTyping $text; [bool](Get-WtTestSuggest) }) -join ','
+    $inName = @(foreach ($text in 'cfg_@', 'before-@', '/tmp/@', 'v1.@') { (Get-WtTestBox).Text = ''; Add-WtTestTyping $text; [bool](Get-WtTestSuggest) }) -join ','
     (Get-WtTestBox).Text = ''; Add-WtTestTyping '(@'; $shown1 = [bool](Get-WtTestSuggest)
     Add-WtTestTyping '없는낱말'; $noHit = [bool](Get-WtTestSuggest)
     (Get-WtTestBox).Text = ''; Add-WtTestTyping '@'; [void](Send-WtTestKey 'Escape'); $esc = "$($null -ne $doc.Edit)|$([bool](Get-WtTestSuggest))"
@@ -419,8 +420,8 @@ try {
     (Get-WtTestBox).Text = ''; Add-WtTestTyping '@'; $caretOut = [bool](Get-WtTestSuggest); (Get-WtTestBox).CaretIndex = 0; $caretOut = "$caretOut|$([bool](Get-WtTestSuggest))"
     Close-WtTestCell -Cancel
     [void](Open-WtTestCell 'title'); (Get-WtTestBox).Text = ''; Add-WtTestTyping '@'; $plain = [bool](Get-WtTestSuggest); Close-WtTestCell -Cancel
-    Assert-WtTest 'WPF @ 메뉴: 글자 · 숫자 · 점 뒤(메일 · 명령) · 맞는 것 없음 · 붙여 넣은 글 · 자리표를 쓰지 않는 칸에서는 뜨지 않고, Esc한 @에서는 앞에 글을 더해도 다시 뜨지 않으며 새 @에서는 뜬다' (
-        $quiet -ceq 'False,False,False,False,False' -and $shown1 -and -not $noHit -and $esc -ceq 'True|False' -and -not $escMore -and -not $escShift -and $escNew -and -not $byPaste -and $caretOut -ceq 'True|False' -and -not $plain) "$quiet / $shown1 $noHit / $esc $escMore $escShift $escNew / $byPaste / $caretOut / $plain"
+    Assert-WtTest 'WPF @ 메뉴: 글자 · 숫자 바로 뒤(메일 · 명령) · 맞는 것 없음 · 붙여 넣은 글 · 자리표를 쓰지 않는 칸에서는 뜨지 않고, Esc한 @에서는 앞에 글을 더해도 다시 뜨지 않으며 새 @ · 파일 이름 안(_ · - · / 뒤)에서는 뜬다' (
+        $quiet -ceq 'False,False,False,False,False' -and $inName -ceq 'True,True,True,True' -and $shown1 -and -not $noHit -and $esc -ceq 'True|False' -and -not $escMore -and -not $escShift -and $escNew -and -not $byPaste -and $caretOut -ceq 'True|False' -and -not $plain) "$quiet / $inName / $shown1 $noHit / $esc $escMore $escShift $escNew / $byPaste / $caretOut / $plain"
     # 조합 중에는 거르지 않고 확정 뒤에 거른다
     [void](Open-WtTestCell 'impact'); (Get-WtTestBox).Text = ''; Add-WtTestTyping '@'
     $beforeCompose = Get-WtTestSuggest

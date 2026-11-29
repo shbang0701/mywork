@@ -36,7 +36,7 @@ $script:kinds = @('정기', '긴급', '기타')
 $script:stepRef = [regex]::new('\{단계:([a-z0-9]{4,12})\}')
 $script:styles = $null         # 공통 스타일 사전. 칸 안의 글 조각은 많아서 이름(자원)으로 찾지 않고 바로 건다
 $script:commands = [System.Collections.Generic.Dictionary[string, bool]]::new([StringComparer]::Ordinal)   # 줄의 글 → 명령인지 (자동 판정)
-$script:suggestQuery = [regex]::new('(?<![\p{L}\p{Nd}_.])@([^@{}\r\n]{0,30})\z')   # 앞이 글자 · 숫자면 메일 주소 · 명령의 @다
+$script:suggestQuery = [regex]::new('(?<![\p{L}\p{Nd}])@([^@{}\r\n]{0,30})\z')   # 바로 앞이 글자 · 숫자면 메일 주소 · 명령의 @(user@host)다. cfg_@ · before-@는 파일 이름에 날짜를 넣는 자리다
 
 # 표지의 칸. Kind: one(한 줄) · many(여러 줄) · date. Tokens: 자리표를 쓰는 칸. Inline: 줄 안에 이어 놓는 칸
 $script:specs = [ordered]@{

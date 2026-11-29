@@ -74,7 +74,7 @@ $script:pieces = [regex]::new("$token|$blank")
 $script:stepTokens = [regex]::new("${brace}단계:([a-z0-9]{4,12})\}")
 $script:editTokens = [regex]::new($draft)
 $script:editPieces = [regex]::new("${brace}(?:(?<dateToken>작업일8?|작업년|작업월일|요일)|(?<site>현장)|(?<draftNumber>[0-9]+)단계|없는 단계:(?<draftId>[a-z0-9]{4,12}))\}|$blank")
-$script:dateInput = [regex]::new('\A(?:(?<year>[0-9]{4})(?:(?<month>[0-9]{2})(?<day>[0-9]{2})|(?<sep>[-/.])(?<month>[0-9]{1,2})\k<sep>(?<day>[0-9]{1,2}))|(?<month>[0-9]{1,2})[-/.](?<day>[0-9]{1,2}))\z')
+$script:dateInput = [regex]::new('\A(?:(?<year>[0-9]{4})(?:(?<month>[0-9]{2})(?<day>[0-9]{2})|(?<sep>[-/.])(?<month>[0-9]{1,2})\k<sep>(?<day>[0-9]{1,2}))|(?<month>[0-9]{1,2})[-/.](?<day>[0-9]{1,2})|(?<month>[0-9]{2})(?<day>[0-9]{2}))\z')
 $script:commandContent = [regex]::new('\S')
 $script:hangul = [regex]::new('[\u1100-\u11FF\u3130-\u318F\uA960-\uA97F\uAC00-\uD7FF\uFFA0-\uFFDC]')
 $script:scan = [regex]::new(
@@ -545,7 +545,7 @@ function ConvertTo-WtWorkplanEditOffset([string]$Text, [int]$Offset, $Numbers, [
     [Math]::Max(0, [Math]::Min($Offset, $Text.Length)) + $shift
 }
 
-# 작업 일자 칸에 친 글 → 날짜. 2026-12-04 · 20261204 · 12/4 · 12-4 (구분 글자는 - / . 중 하나). 해가 없으면 $Today의 해.
+# 작업 일자 칸에 친 글 → 날짜. 2026-12-04 · 20261204 · 12/4 · 12-4 · 1204 (구분 글자는 - / . 중 하나). 해가 없으면 $Today의 해.
 # 빈 글이면 Empty, 읽지 못하면 Date가 $null이다
 function ConvertFrom-WtWorkplanDateInput([string]$Text, [Parameter(Mandatory)][datetime]$Today) {
     $clean = $Text.Trim()
