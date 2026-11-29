@@ -1096,8 +1096,10 @@ function Update-WtPlanMarks($Session) {
                 $mark = if ($used -lt $canvas.Children.Count) { $canvas.Children[$used] } else { $fresh = [System.Windows.Controls.Border]::new(); [void]$canvas.Children.Add($fresh); $fresh }
                 $used++
                 $mark.Style = $script:styles[$style]
-                $mark.Width = [Math]::Max(0, $right.X - $left.X + 2); $mark.Height = $left.Height
-                [System.Windows.Controls.Canvas]::SetLeft($mark, $left.X - 1); [System.Windows.Controls.Canvas]::SetTop($mark, $left.Y)
+                # 옆으로 밀린 한 줄 칸에서는 칸 밖으로 나간 만큼 그리지 않는다
+                $x = [Math]::Max(0, $left.X - 1)
+                $mark.Width = [Math]::Max(0, [Math]::Min($box.ActualWidth, $right.X + 1) - $x); $mark.Height = $left.Height
+                [System.Windows.Controls.Canvas]::SetLeft($mark, $x); [System.Windows.Controls.Canvas]::SetTop($mark, $left.Y)
                 $from = $stop
             }
         }

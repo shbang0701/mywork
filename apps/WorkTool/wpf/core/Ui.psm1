@@ -2531,7 +2531,7 @@ $script:stylesXaml = @'
   <DataTemplate x:Key="Plan.Editor">
     <Grid>
       <Border x:Name="Frame" Style="{DynamicResource Plan.EditFrame}"/>
-      <Canvas x:Name="Marks" IsHitTestVisible="False" ClipToBounds="True"/>
+      <Canvas x:Name="Marks" IsHitTestVisible="False"/>
       <TextBox x:Name="Box" Style="{DynamicResource Plan.Box}"/>
     </Grid>
   </DataTemplate>
