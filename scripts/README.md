@@ -55,6 +55,7 @@
 ## 목록
 
 - [office/New-OfficeTestFile.ps1](office/New-OfficeTestFile.ps1) — Office를 띄우지 않고 .NET만으로 xlsx · docx · pptx 시험 파일을 만듭니다. 기본은 내 문서, `-Type`으로 형식, `-OutFolder`로 기존 폴더, `-Open`으로 만든 파일 열기를 고릅니다.
+- [office/Test-WordSave.ps1](office/Test-WordSave.ps1) — Word(COM)로 시험 문서를 만들어 저장하고 다시 열어 글 · 표가 그대로인지 확인합니다. 저장한 파일이 보통 docx인지 DRM 등으로 바뀌었는지 앞 4바이트로 보여 줍니다. 기본은 Word 창을 보이고, `-Hidden`으로 숨깁니다.
 - [network/Watch-MultiPing.ps1](network/Watch-MultiPing.ps1) — 여러 서버에 ping을 계속 보내 응답 · 끊김을 한 화면에 보여 주고, 상태가 바뀐 시각을 CSV로 남깁니다. ping이 막힌 서버는 `주소:포트`로 적어 TCP 연결로 확인합니다.
   - 화면은 끊긴 대상만 빨간 딱지로 눈에 띄게 하고, 0인 값은 비워 문제가 있는 줄만 숫자가 보입니다. 밝은 배경 · 어두운 배경 모두에서 읽히는 색만 씁니다. 미리보기 파일: `scripts/mockups/watch-multiping-preview.svg`
 
