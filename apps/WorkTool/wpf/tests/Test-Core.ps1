@@ -29,6 +29,21 @@ function Assert-Wt([string]$Name, [bool]$Ok, $Detail = '') {
 }
 function Get-WtTestJsonCore($Value) { ConvertTo-Json -InputObject $Value -Depth 20 -Compress }
 
+# 검사 준비: New-WtTestData를 빠뜨려도 실제 데이터 폴더(문서\WorkTool)에 쓰지 않는다. 아직 막지 못하면 쓰지 않고 실패한다
+$guardTemp = [System.IO.Path]::GetFullPath([System.IO.Path]::GetTempPath())
+$guardRoot = Get-WtDataRoot
+$guardSafe = $guardRoot.StartsWith($guardTemp, [StringComparison]::OrdinalIgnoreCase)
+if ($guardSafe) { Set-WtSetting 'test.guard' 1; Wait-WtTestWrites }
+Assert-Wt '검사 준비: 불러오기만 해도 데이터 폴더가 이 프로세스의 임시 자리고, 설정도 거기에 쓴다' (
+    $guardSafe -and [System.IO.File]::Exists((Join-Path $guardRoot 'settings.json')) -and (Get-WtSettingsPath).StartsWith($guardRoot, [StringComparison]::OrdinalIgnoreCase)) $guardRoot
+Import-WtTestCore
+Assert-Wt '검사 준비: 다시 불러와도 같은 임시 자리다' ((Get-WtDataRoot) -ceq $guardRoot) (Get-WtDataRoot)
+$guardCode = ". '$(Join-Path $PSScriptRoot 'TestKit.ps1')'; Import-WtTestCore; `$at = Get-WtDataRoot; if (`$at.StartsWith('$guardTemp', [StringComparison]::OrdinalIgnoreCase)) { Set-WtSetting 'test.guard' 1; Wait-WtTestWrites }; `$at"
+$guardOne, $guardTwo = foreach ($n in 1, 2) { @(& (Get-Process -Id $PID).Path -NoProfile -Command $guardCode)[-1] }
+Assert-Wt '검사 준비: 다른 프로세스의 임시 자리는 따로고, 끝난 프로세스의 것은 다음 검사가 치운다' (
+    $guardOne -and $guardOne.StartsWith($guardTemp, [StringComparison]::OrdinalIgnoreCase) -and $guardOne -cne $guardRoot -and $guardTwo -cne $guardOne -and
+    -not [System.IO.Directory]::Exists($guardOne) -and [System.IO.Directory]::Exists((Split-Path $guardRoot -Parent))) "$guardOne / $guardTwo"
+
 $test = New-WtTestData 'core'
 $wpf = Test-WtTestWpf
 
