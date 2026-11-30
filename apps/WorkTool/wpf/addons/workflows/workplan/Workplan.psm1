@@ -287,6 +287,7 @@ function Save-WtPlanDraft {
 
 # 화면이 숨는다(트레이 · 다른 탭 · 다른 모듈): 작업 일자 칸은 닫고(읽히면 저장, 못 읽으면 글을 남긴다) 다른 칸은 열어 둔 채 저장한다
 function Save-WtPlanHidden {
+    Save-WtPlanPlace
     $open = Get-WtPlanOpenCell
     if ($open -and $open.Kind -eq 'date') { Close-WtPlanCell }
     Save-WtPlanDraft
@@ -484,8 +485,9 @@ function Invoke-WtPlanAct([string]$What, $Arg) {
             $next = Join-WtPlanSteps $before $result.Plan
             Set-WtPlan $next $before $null
             Show-WtPlanNotice "$([int]$at + 1)단계를 넣었습니다.$(Format-WtPlanShift $result '뒤 ')" @{ Kind = 'plan'; Before = $before; After = $next; Step = $id }
+            $cell = if ($Arg -is [hashtable] -and $Arg.Cell) { [string]$Arg.Cell } else { 'body' }
             Show-WtPlanCell "$id/body" 96
-            [void](Open-WtPlanCell "$id/body")
+            [void](Open-WtPlanCell "$id/$cell")
         }
         'shift' {
             $at = $numbers[$Arg[0]] - 1 + $Arg[1]
@@ -705,7 +707,8 @@ function Show-WtPlanNotice([string]$Text, $Undo, [switch]$Stay) {
     $script:ui.NoticeUndo.Visibility = if ($Undo -and -not $file) { 'Visible' } else { 'Collapsed' }
     foreach ($button in $script:ui.NoticeOpen, $script:ui.NoticeReveal) { $button.Visibility = if ($file) { 'Visible' } else { 'Collapsed' } }
     $script:ui.Notice.Visibility = 'Visible'
-    (Get-WtPlanDocument).Room = 44   # 커서 줄이 알림 줄에 가리지 않게
+    $script:ui.Notice.UpdateLayout()
+    (Get-WtPlanDocument).Room = [Math]::Max(44, $script:ui.Notice.ActualHeight + 8)   # 커서 줄이 알림 줄에 가리지 않게
     if ($script:timers.Notice) { $script:timers.Notice.Stop(); if (-not $Stay) { $script:timers.Notice.Start() } }
 }
 function Hide-WtPlanNotice {
@@ -1018,6 +1021,27 @@ function Update-WtPlanAddMenu($Menu) {
     [void]$Menu.Items.Add((New-WtMenuItem '빈 계획서' { New-WtPlanItem }))
     $copy = New-WtMenuItem '지금 계획서 복사' { Copy-WtPlanItem $script:planId }
     if ($script:plan -and -not $script:readOnly) { [void]$Menu.Items.Add($copy) }
+    $gone = @(Get-WtPlanDeleted)
+    if (-not $gone.Count) { return }
+    [void]$Menu.Items.Add([System.Windows.Controls.Separator]::new())
+    $head = New-WtSubmenuItem '지운 계획서'
+    foreach ($item in $gone) {
+        $when = Format-WtPlanDay (ConvertFrom-WtStamp $item.deleted).LocalDateTime.Date (Get-WtPlanToday)
+        $entry = New-WtMenuItem (Get-WtPlanTitle $item) { param($v) Restore-WtPlanItem $v } ([string]$item.id)
+        $entry.InputGestureText = $when
+        [void]$head.Items.Add($entry)
+    }
+    [void]$Menu.Items.Add($head)
+}
+# 되살릴 수 있는 지운 계획서: 최근 지운 것부터 10개(지운 지 90일이 지난 것은 저장소가 뺀다)
+function Get-WtPlanDeleted {
+    if (-not $script:loaded -or -not $script:store) { return }
+    $found = foreach ($item in $script:store.Items) {
+        if ($null -eq $item -or $item.id -isnot [string] -or -not (Test-WtDeleted $item)) { continue }
+        $at = ConvertFrom-WtStamp $item.deleted
+        if ($null -ne $at -and $item.PSObject.Properties['title'] -and $item.PSObject.Properties['steps']) { [pscustomobject]@{ At = $at; Item = $item } }
+    }
+    @($found | Sort-Object At -Descending | Select-Object -First 10 | ForEach-Object Item)
 }
 
 # 목록 우클릭 · 머리의 더 보기. 순서: 열기 → 고정 → 위험
@@ -1190,7 +1214,7 @@ function Remove-WtPlanItem([string]$Id) {
     }
     Update-WtPlanList
     Show-WtPlanState
-    Show-WtPlanNotice "'$title' 삭제함" @{ Kind = 'delete'; Id = $Id }
+    Show-WtPlanNotice "'$title' 삭제함" @{ Kind = 'delete'; Id = $Id; Plan = $script:plan }
     # 메뉴로 지우면 닫힌 메뉴가 돌려줄 포커스 자리도 없다
     if ($script:ui.Count) { [void]$script:ui.Root.Dispatcher.BeginInvoke([System.Windows.Threading.DispatcherPriority]::Background, [Action]{ if (Test-WtPlanFocusLost) { Set-WtPlanListFocus } }) }
 }
@@ -1336,7 +1360,7 @@ function New-WtPlanView {
     [System.Windows.Controls.Grid]::SetColumn($side, 1)
     [void]$grid.Children.Add($side)
     # 트레이로 숨기거나 다른 화면으로 가면 열린 칸의 글을 바로 저장한다
-    $grid.Add_IsVisibleChanged({ param($s, $e) if (-not $s.IsVisible) { try { Save-WtPlanHidden } catch { Show-WtError $_ '작업계획서 저장' } } else { Update-WtPlanDay } })
+    $grid.Add_IsVisibleChanged({ param($s, $e) if (-not $s.IsVisible) { try { Save-WtPlanHidden } catch { Show-WtError $_ '작업계획서 저장' } } else { Update-WtPlanDay; [void]$s.Dispatcher.BeginInvoke([System.Windows.Threading.DispatcherPriority]::Input, [Action]{ Restore-WtPlanPlace }) } })
 
     $script:ui = @{ Root = $grid; Card = $card; Head = $head; Title = $title; StatusKey = $null; Status = $status; StatusIcon = $statusIcon; StatusText = $statusText; AddStep = $addStep; Docx = $docx; More = $more; StateButton = $null
         Doc = $doc; State = $state; Notice = $notice; NoticeText = $noticeText; NoticeUndo = $undo; NoticeOpen = $open; NoticeReveal = $reveal; Side = $side }
@@ -1392,7 +1416,11 @@ function Update-WtPlanDay {
 function Invoke-WtPlanKey($Key, $Modifiers) {
     if ($Modifiers -ne [System.Windows.Input.ModifierKeys]::Control) { return $false }
     switch ($Key) {
-        'Z' { return Invoke-WtPlanUndo $script:undo $script:redo }
+        'Z' {
+            # 방금 지운 계획서를 되살린다. 알림이 보이는 동안, 그 뒤로 고친 것이 없을 때만(지금 계획서의 실행 취소와 헷갈리지 않게)
+            if ($script:notice -and $script:notice.Kind -ceq 'delete' -and [object]::ReferenceEquals($script:plan, $script:notice.Plan)) { Undo-WtPlanNotice; return $true }
+            return Invoke-WtPlanUndo $script:undo $script:redo
+        }
         'Y' { return Invoke-WtPlanUndo $script:redo $script:undo }
         'S' { Save-WtPlanByUser; return $true }
         'N' { New-WtPlanItem; return $true }

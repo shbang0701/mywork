@@ -601,9 +601,10 @@ function ConvertTo-WtWorkplanEditOffset([string]$Text, [int]$Offset, $Numbers, [
 # 그 날이 이미 지났고 내년의 그 날이 오늘부터 90일 안이면 내년이다(12월에 친 1/5). 빈 글이면 Empty, 읽지 못하면 Date가 $null이다
 function ConvertFrom-WtWorkplanDateInput([string]$Text, [Parameter(Mandatory)][datetime]$Today) {
     $clean = $Text.Trim()
-    $result = [pscustomobject]@{ Empty = -not $clean.Length; Date = $null }
+    $result = [pscustomobject]@{ Empty = -not $clean.Length; Date = $null; Shaped = $false }   # Shaped: 꼴은 날짜다(없는 날이면 Date가 없다)
     $match = $script:dateInput.Match($clean)
     if (-not $match.Success) { return $result }
+    $result.Shaped = $true
     $on = { param($year) ConvertFrom-WtDateText ('{0:0000}-{1:00}-{2:00}' -f $year, [int]$match.Groups['month'].Value, [int]$match.Groups['day'].Value) }
     if ($match.Groups['year'].Success) { $result.Date = & $on ([int]$match.Groups['year'].Value); return $result }
     $result.Date = & $on $Today.Year

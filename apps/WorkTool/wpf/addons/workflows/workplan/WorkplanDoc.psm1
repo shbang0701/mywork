@@ -65,6 +65,7 @@ $script:specs = [ordered]@{
     deadline = @{ Label = '결정 시한'; Kind = 'one'; Tokens = $true }
 }
 $script:infoRows = @(@('title', 'author'), @('date', 'owner'), @('time', 'vendor'), @('target', 'dept'))
+$script:onlyBlank = [regex]::new('\A\[ +\]\z')   # 빈칸 하나뿐인 글
 $script:headFields = @('title', 'author', 'date', 'owner', 'time', 'vendor', 'target', 'dept', 'kindText', 'number', 'version', 'reason', 'impact', 'prepare')
 $script:tailFields = @('criteria', 'procedure', 'notify', 'deadline')
 $script:stepParts = @{
@@ -110,7 +111,7 @@ function New-WtPlanDocument([hashtable]$On) {
         Root = $root; Scroll = $scroll; Paper = $paper; Flow = $flow; Over = $over; Grip = $grip; Plus = $plus; Line = $line
         On = $(if ($On) { $On } else { @{} }); Plan = $null; Numbers = $null; ReadOnly = $false; DateText = ''
         Cells = [System.Collections.Specialized.OrderedDictionary]::new([StringComparer]::Ordinal); Rows = [System.Collections.Generic.Dictionary[string, object]]::new([StringComparer]::Ordinal)
-        Steps = $null; Kinds = @(); Bad = @{}; Edit = $null; Building = $false; Built = 0; Tail = $null; ShownDate = ''; ShownNumbers = $null; PlusAt = $null; Draws = 0; Drag = $null; DragTimer = $null; Current = ''; Room = 8
+        Steps = $null; Kinds = @(); Bad = @{}; Edit = $null; Building = $false; Built = 0; Tail = $null; ShownDate = ''; ShownNumbers = $null; PlusAt = $null; Draws = 0; Drag = $null; DragTimer = $null; Current = ''; Room = 8; At = $null; Left = $null; Quiet = $false
     }
     Set-WtPlanColumns $root
     if (-not $script:scaleHandler) {
@@ -128,9 +129,20 @@ function New-WtPlanDocument([hashtable]$On) {
     $grip.Add_DragStarted({ param($s, $e) Start-WtPlanDrag ([string]$s.Tag) })
     $grip.Add_DragDelta({ Move-WtPlanDrag ([System.Windows.Input.Mouse]::GetPosition($script:doc.Over).Y) })
     $grip.Add_DragCompleted({ param($s, $e) Stop-WtPlanDrag -Cancel:$e.Canceled })
-    $root.Add_PreviewKeyDown({ param($s, $e) if ($script:doc.Drag -and $e.Key -eq 'Escape') { $script:doc.Grip.CancelDrag(); $e.Handled = $true } })
+    $root.Add_PreviewKeyDown({
+            param($s, $e)
+            if ($script:doc.Drag -and $e.Key -eq 'Escape') { $script:doc.Grip.CancelDrag(); $e.Handled = $true; return }
+            Open-WtPlanTyped $(if ($e.Key -eq 'ImeProcessed') { $e.ImeProcessedKey } else { $e.Key }) (Get-WtKeyModifiers) $e.OriginalSource
+        })
     $root.Add_KeyDown({ param($s, $e) if (Invoke-WtPlanDocKey $e.Key $e.SystemKey (Get-WtKeyModifiers) $e.OriginalSource) { $e.Handled = $true } })
-    $root.Add_GotKeyboardFocus({ param($s, $e) Set-WtPlanCurrent (Find-WtPlanStepId $e.NewFocus); Show-WtPlanFocus $e.NewFocus })
+    $root.Add_GotKeyboardFocus({
+            param($s, $e)
+            Set-WtPlanCurrent (Find-WtPlanStepId $e.NewFocus)
+            Show-WtPlanFocus $e.NewFocus
+            # Tab · Shift+Tab으로 칸에 들어오면 바로 고치는 칸이 된다(보는 칸에 머물면 친 글이 버려진다)
+            $cell = Get-WtPlanButtonCell $e.NewFocus
+            if ($cell -and -not $script:doc.ReadOnly -and -not $script:doc.Edit -and -not $script:doc.Quiet -and (Test-WtPlanTabbed)) { [void](Open-WtPlanCell $cell.Key -At 'all') }
+        })
     # 칸마다 처리기를 달지 않고 한 곳에서 받는다 (60단계면 칸이 200개다)
     $flow.Add_PreviewMouseLeftButtonDown({ param($s, $e) Invoke-WtPlanPress $e })
     $flow.AddHandler([System.Windows.Controls.Primitives.ButtonBase]::ClickEvent, [System.Windows.RoutedEventHandler]{ param($s, $e) Invoke-WtPlanClick $e.OriginalSource })
@@ -310,7 +322,7 @@ function Update-WtPlanKinds {
 
 function New-WtPlanRow($Step) {
     $root = (Get-WtStyleDictionary)['Plan.StepRow'].LoadContent()
-    $row = @{ Id = $Step.id; Root = $root; No = $root.FindName('No'); Number = $root.FindName('Number'); Phase = $root.FindName('Phase'); Text = ''; Step = $Step }
+    $row = @{ Id = $Step.id; Root = $root; No = $root.FindName('No'); Mark = $root.FindName('Mark'); Number = $root.FindName('Number'); Phase = $root.FindName('Phase'); Text = ''; Step = $Step }
     $root.Tag = $row
     $row.No.Tag = $Step.id; $row.Phase.Tag = $Step.id
     if ($script:doc.ReadOnly) { Set-WtStyle $row.No 'Plan.StepNoLocked'; Set-WtStyle $row.Phase 'Plan.PhaseLocked' }
@@ -524,13 +536,16 @@ function Update-WtPlanCellLive($Cell) {
 # 칸에 보일 글과 오류. 못 읽은 글이 남아 있으면 그 글을 보인다(저장한 날짜는 그대로다)
 function Get-WtPlanDateState([string]$Draft = $script:doc.DateText) {
     $plan = $script:doc.Plan
-    if ($Draft) { return @{ Text = $Draft; Error = '날짜는 2026-12-04처럼 적으세요.'; Date = $null } }
+    if ($Draft) { return @{ Text = $Draft; Error = (Get-WtPlanDateProblem $Draft); Date = $null } }
     $date = ConvertFrom-WtDateText $plan.date
     if ($null -eq $date) { return @{ Text = ''; Error = ''; Date = $null } }
     $today = (Get-WtPlanDocToday).Date
     $late = $date -lt $today -and (Get-WtWorkplanGroup $plan $today) -ne 'past'
     @{ Text = "$($plan.date) ($(Format-WtDate $date 'ddd'))"; Error = $(if ($late) { "$(($today - $date).Days)일 지난 날짜입니다." } else { '' }); Date = $date }
 }
+
+# 읽지 못한 작업 일자 글의 이유. 칸의 오른쪽에 같이 보이므로 짧게
+function Get-WtPlanDateProblem([string]$Text) { if ((ConvertFrom-WtWorkplanDateInput $Text (Get-WtPlanDocToday)).Shaped) { '없는 날짜입니다.' } else { '날짜가 아닙니다.' } }
 
 function Set-WtPlanDateView($Cell, $State) {
     $Cell.Date.Text.Text = $State.Text
@@ -551,7 +566,7 @@ function Update-WtPlanDateEdit($Session, [switch]$Strict) {
         $Session.Weekday.Text = "($(Format-WtDate $read.Date 'ddd'))"
     } else {
         $Session.Weekday.Text = ''
-        if ($Strict -and -not $read.Empty) { $message = '날짜는 2026-12-04처럼 적으세요.' }
+        if ($Strict -and -not $read.Empty) { $message = Get-WtPlanDateProblem $Session.Box.Text }
     }
     $Session.Error.Text = $message
     $Session.Side.Visibility = if ($message) { 'Visible' } else { 'Collapsed' }
@@ -678,8 +693,28 @@ function Get-WtPlanHit($Cell, [System.Windows.Point]$Point) {
     if (-not $run -or -not $run.Tag) { return }
     $line, $start, $length, $kind = $run.Tag
     $offset = if ($kind -eq 'text') { $start + [Math]::Min($inRun, $length) } elseif ($inRun * 2 -gt $run.Text.Length) { $start + $length } else { $start }
-    @{ Line = $line; Offset = $offset; Kind = $kind; Start = $start; Length = $length }
+    # Over: 글자 바로 위를 눌렀다(글 오른쪽 빈 자리면 가장 가까운 글자일 뿐이다)
+    @{ Line = $line; Offset = $offset; Kind = $kind; Start = $start; Length = $length; Over = $null -ne $best.Block.GetPositionFromPoint($best.Point, $false) }
 }
+
+# Shift 말고 다른 키를 같이 눌렀는지(글이 아니라 단축키다)
+function Test-WtPlanCommand($Modifiers) { [bool]([int]$Modifiers -band -bnot [int][System.Windows.Input.ModifierKeys]::Shift) }
+
+# 보는 칸(단추)이면 그 칸
+function Get-WtPlanButtonCell($Element) { if ($Element -is [System.Windows.Controls.Button] -and $Element.Tag -is [hashtable] -and $Element.Tag.ContainsKey('Slot')) { $Element.Tag } }
+
+# 보는 칸에 포커스가 있는 채 글자를 치면 그 칸을 열어 둔다. 키는 처리했다고 하지 않는다: 그 글자(한글이면 조합의 첫 글자)가 방금 열린 칸에 들어간다
+function Open-WtPlanTyped($Key, $Modifiers, $Source) {
+    if ($script:doc.Edit -or $script:doc.ReadOnly -or (Test-WtPlanCommand $Modifiers)) { return }
+    $cell = Get-WtPlanButtonCell $Source
+    if (-not $cell) { return }
+    $code = [int]$Key   # 글자 · 숫자 · 숫자판 · 기호. 스페이스는 단추가 받아 칸을 연다
+    $types = foreach ($range in @('D0', 'Z'), @('NumPad0', 'Divide'), @('Oem1', 'Oem102')) { if ($code -ge [int][System.Windows.Input.Key]$range[0] -and $code -le [int][System.Windows.Input.Key]$range[1]) { $true } }
+    if ($types) { [void](Open-WtPlanCell $cell.Key -At $(if ($cell.Kind -eq 'date') { 'all' })) }
+}
+
+# 지금 포커스 이동이 Tab(Shift+Tab)으로 온 것인지. 검사가 바꿔 끼운다
+function Test-WtPlanTabbed { [System.Windows.Input.Keyboard]::IsKeyDown([System.Windows.Input.Key]::Tab) -and -not (Test-WtPlanCommand (Get-WtKeyModifiers)) }
 
 # 요소가 고치는 칸(과 그 칸의 메뉴 · 달력 · 자동 완성) 안인지
 function Test-WtPlanInside($Element, $Session) {
@@ -710,15 +745,19 @@ function Find-WtPlanStepId($Element) {
 }
 function Set-WtPlanCurrent([string]$Id) {
     if ($script:doc.Current -ceq $Id) { return }
+    foreach ($pair in @($script:doc.Current, 'Collapsed'), @($Id, 'Visible')) { if ($pair[0] -and $script:doc.Rows.ContainsKey($pair[0])) { $script:doc.Rows[$pair[0]].Mark.Visibility = $pair[1] } }
     $script:doc.Current = $Id
     Invoke-WtPlanOn 'Step' $Id
 }
 
 # ---- 칸 열기 · 닫기 -----------------------------------------------------------------------------
 
-# Tab으로 옮겨 다니는 차례
+# Tab으로 옮겨 다니는 차례. 'kind:n'은 작업 구분 단추다
 function Get-WtPlanOrder {
-    foreach ($field in $script:headFields) { if ($field -cne 'kindText' -or [string]$script:doc.Plan.fields.kind -ceq '기타') { $field } }
+    foreach ($field in $script:headFields) {
+        if ($field -ceq 'kindText') { 0..2 | ForEach-Object { "kind:$_" } }
+        if ($field -cne 'kindText' -or [string]$script:doc.Plan.fields.kind -ceq '기타') { $field }
+    }
     foreach ($step in $script:doc.Plan.steps) { foreach ($part in 'time', 'body', 'who') { "$($step.id)/$part" } }
     $script:tailFields
 }
@@ -994,7 +1033,10 @@ function Close-WtPlanCell([switch]$Cancel, [switch]$Focus, [switch]$Silent) {
         }
         if ($doc.Cells.Contains($cell.Key)) { Set-WtPlanCellView $cell -IfChanged }
         # 포커스가 아무 데도 없으면 단축키가 화면에 오지 않는다. 갈 곳을 정하지 않은 닫기는 그 칸에 둔다
-        if (($Focus -or ($hadFocus -and $null -eq [System.Windows.Input.Keyboard]::FocusedElement)) -and $cell.Button.IsVisible -and $doc.Cells.Contains($cell.Key)) { [void]$cell.Button.Focus() }
+        if (($Focus -or ($hadFocus -and $null -eq [System.Windows.Input.Keyboard]::FocusedElement)) -and $cell.Button.IsVisible -and $doc.Cells.Contains($cell.Key)) {
+            $doc.Quiet = $true   # Tab으로 닫는 중이어도 다시 열지 않는다
+            try { [void]$cell.Button.Focus() } finally { $doc.Quiet = $false }
+        }
     } finally { Invoke-WtPlanOn 'Closed' }
 }
 
@@ -1018,15 +1060,33 @@ function Complete-WtPlanLateText($Session) {
 function Move-WtPlanCell([int]$Step) {
     $doc = $script:doc
     if (-not $doc.Edit) { return }
+    $cell = $doc.Edit.Cell
+    # 맨 뒤 단계의 담당에서 Tab이면 새 단계를 더한다(Word 표처럼). 그 단계가 비어 있으면 다음 표로 간다
+    if ($Step -gt 0 -and $cell.Step -and $cell.Key -ceq "$($cell.Step)/who" -and $doc.Plan.steps[$doc.Plan.steps.Count - 1].id -ceq $cell.Step) {
+        Close-WtPlanCell -Focus
+        $last = Get-WtPlanCellStep $cell
+        if ($last -and -not (Test-WtPlanEmptyStep $last)) { Invoke-WtPlanOn 'Act' 'insert', @{ After = $cell.Step; Cell = 'time' }; return }
+    }
     $order = @(Get-WtPlanOrder)
-    $at = [array]::IndexOf($order, $doc.Edit.Cell.Key) + $Step
-    if ($at -lt 0 -or $at -ge $order.Count) { Close-WtPlanCell -Focus; return }
+    $at = [array]::IndexOf($order, $cell.Key) + $Step
+    if ($at -lt 0 -or $at -ge $order.Count) {
+        # 처음 · 끝 칸에서는 문서 밖으로 나간다(칸에 두면 다음 Tab이 그 칸을 다시 연다)
+        Close-WtPlanCell -Focus
+        [void]$cell.Button.MoveFocus([System.Windows.Input.TraversalRequest]::new($(if ($Step -gt 0) { 'Next' } else { 'Previous' })))
+        return
+    }
+    if ($order[$at].StartsWith('kind:')) { Close-WtPlanCell; [void]$doc.Kinds[[int]$order[$at].Substring(5)].Focus(); return }
     [void](Open-WtPlanCell $order[$at] -At 'all')
 }
+# 담당(바로 위에서 이어받음)과 구간 말고는 아무것도 없는 단계인지
+function Test-WtPlanEmptyStep($Step) { [string]::IsNullOrWhiteSpace("$($Step.title)$($Step.time)$(@($Step.lines | ForEach-Object { [string]$_.text }) -join '')") }
 
 # 커서를 둔다. 저장한 글에서의 자리를 고치는 글의 자리로 바꾼다
 function Set-WtPlanBoxCaret($Session, $At) {
     $box = $Session.Box
+    # 빈칸뿐인 칸은 어느 길로 열어도 모두 고른다(바로 치면 바뀐다). 글 사이의 빈칸은 그 위를 눌러 연 때만 고른다
+    if ($script:onlyBlank.IsMatch($box.Text)) { $box.SelectAll(); return }
+    if ($At -is [hashtable] -and $At.Kind -ceq 'blank' -and $At.Over) { $At = @{ Line = $At.Line; Offset = $At.Start; Select = $At.Length } }
     if ($At -is [string] -and $At -ceq 'all') {
         if ($Session.Cell.Kind -in 'one', 'date') { $box.SelectAll() } else { $box.CaretIndex = $box.Text.Length }
         return
@@ -1134,6 +1194,8 @@ function Complete-WtPlanComposition {
 function Invoke-WtPlanBoxLeave($Session, $NewFocus) {
     if ($Session.Closing -or $Session.Closed -or $Session.Picking -or -not [object]::ReferenceEquals($script:doc.Edit, $Session)) { return }
     if ($null -eq $NewFocus -or ($Session.Menu -and $Session.Menu.IsOpen) -or (Test-WtPlanInside $NewFocus $Session)) { if ($Session.Renumber) { Update-WtPlanSessionNumbers $Session }; Invoke-WtPlanOn 'Save' $false; return }
+    # 왼쪽 메뉴를 눌러 다른 화면으로 가면 포커스가 먼저 떠나 칸이 닫힌다. 돌아올 자리를 남긴다(Save-WtPlanPlace)
+    $script:doc.Left = @{ Plan = [string]$script:doc.Plan.id; Key = $Session.Cell.Key; Caret = $Session.Box.CaretIndex; Tick = [Environment]::TickCount64 }
     Close-WtPlanCell
 }
 
@@ -1576,7 +1638,7 @@ function Invoke-WtPlanDocKey($Key, $SystemKey, $Modifiers, $Source) {
     if ($Modifiers -eq [System.Windows.Input.ModifierKeys]::Alt -and $Key -in 'Up', 'Down' -and $id) { Invoke-WtPlanOn 'Act' 'shift', @($id, $(if ($Key -eq 'Up') { -1 } else { 1 })); return $true }
     if ($Modifiers -ne [System.Windows.Input.ModifierKeys]::None) { return $false }
     if ($Key -eq 'Delete' -and $id -and [object]::ReferenceEquals($Source, $doc.Rows[$id].No)) { Invoke-WtPlanOn 'Act' 'remove', $id; return $true }
-    if ($Key -eq 'F2' -and $Source -is [System.Windows.Controls.Button] -and $Source.Tag -is [hashtable] -and $Source.Tag.ContainsKey('Slot')) { [void](Open-WtPlanCell $Source.Tag.Key); return $true }
+    if ($Key -eq 'F2' -and (Get-WtPlanButtonCell $Source)) { [void](Open-WtPlanCell $Source.Tag.Key); return $true }
     $false
 }
 
@@ -1748,6 +1810,24 @@ function Test-WtPlanFocusLost {
     $source = [System.Windows.PresentationSource]::FromVisual($element)
     -not $element.IsVisible -or -not $source -or [object]::ReferenceEquals($source.RootVisual, $element)
 }
+# 화면이 숨기 전에: 고치던 칸(포커스가 떠나며 막 닫힌 칸 포함)과 커서를 기억한다
+function Save-WtPlanPlace {
+    $doc = $script:doc
+    $session = $doc.Edit
+    if ($session) { $doc.At = @{ Plan = [string]$doc.Plan.id; Key = $session.Cell.Key; Caret = $session.Box.CaretIndex }; return }
+    if ($doc.Left -and $doc.Plan -and $doc.Left.Plan -ceq $doc.Plan.id -and [Environment]::TickCount64 - $doc.Left.Tick -lt 1500) { $doc.At = $doc.Left } else { $doc.At = $null }
+}
+# 다시 보이면: 고치던 칸을 다시 열어 그 커서에 둔다. 그사이 다른 계획서를 열었거나 다른 글 칸에 포커스가 있으면 두지 않는다
+function Restore-WtPlanPlace {
+    $doc = $script:doc
+    $at = $doc.At; $doc.At = $null
+    if (-not $at -or -not $doc.Plan -or $doc.Plan.id -cne $at.Plan -or $doc.ReadOnly -or -not $doc.Root.IsVisible) { return }
+    $focus = [System.Windows.Input.Keyboard]::FocusedElement
+    if ($focus -is [System.Windows.Controls.Primitives.TextBoxBase] -and $focus.IsVisible) { return }
+    if ($doc.Edit) { if ($doc.Edit.Cell.Key -ceq $at.Key) { [void]$doc.Edit.Box.Focus() }; return }
+    if (Open-WtPlanCell $at.Key) { $doc.Edit.Box.Select([Math]::Min($at.Caret, $doc.Edit.Box.Text.Length), 0) }
+}
+
 # 포커스가 있던 요소가 없어졌으면(단계가 빠짐) 그 칸, 없으면 제목 칸에 둔다
 function Restore-WtPlanFocus([string]$Key) {
     $doc = $script:doc
@@ -1781,4 +1861,4 @@ function Show-WtPlanStep([string]$Id, [switch]$NoFocus) {
 }
 
 Export-ModuleMember -Function New-WtPlanDocument, Set-WtPlanDocument, Set-WtPlanDocPlan, Update-WtPlanDocument, Set-WtPlanDocIssues, Open-WtPlanCell, Close-WtPlanCell,
-    Get-WtPlanDraft, Get-WtPlanOpenCell, Test-WtPlanDateOpen, Test-WtPlanDateTyping, Use-WtPlanDateBehind, Sync-WtPlanSession, Get-WtPlanValueKey, Get-WtPlanValueAt, Get-WtPlanChange, Test-WtPlanFocusLost, Get-WtPlanDocument, Get-WtPlanFieldLabel, Get-WtPlanIssueKey, Get-WtPlanIssueLine, Set-WtPlanLineCommand, Show-WtPlanCell, Show-WtPlanStep, Restore-WtPlanFocus, Complete-WtPlanBuild
+    Get-WtPlanDraft, Get-WtPlanOpenCell, Test-WtPlanDateOpen, Test-WtPlanDateTyping, Use-WtPlanDateBehind, Sync-WtPlanSession, Get-WtPlanValueKey, Get-WtPlanValueAt, Get-WtPlanChange, Test-WtPlanFocusLost, Get-WtPlanDocument, Get-WtPlanFieldLabel, Get-WtPlanIssueKey, Get-WtPlanIssueLine, Set-WtPlanLineCommand, Show-WtPlanCell, Show-WtPlanStep, Restore-WtPlanFocus, Save-WtPlanPlace, Restore-WtPlanPlace, Complete-WtPlanBuild
