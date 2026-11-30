@@ -183,13 +183,14 @@ WorkTool은 실행에 쓴 터미널과 분리됩니다. 터미널을 닫아도 �
 
 ### 작업계획서
 
-작업계획서를 docx와 같은 표 위에서 바로 고칩니다. 단계를 끼우거나 옮기면 번호 · 참조 · 날짜가 따라 바뀌고, 틀린 것은 오른쪽 「확인」에 모입니다. 사양은 [작업계획서 설계](../../../docs/plans/workplan-design.md)에 있습니다. docx 만들기는 다음 판입니다(단추는 비활성).
+작업계획서를 docx와 같은 표 위에서 바로 고칩니다. 단계를 끼우거나 옮기면 번호 · 참조 · 날짜가 따라 바뀌고, 틀린 것은 오른쪽 「확인」에 모입니다. 사양은 [작업계획서 설계](../../../docs/plans/workplan-design.md)에 있습니다.
 
 1. 목록 머리의 `+` → `빈 계획서` 또는 `지금 계획서 복사`(Ctrl+N은 빈 계획서). 새 계획서의 작성자 · 담당은 가장 최근에 고친 계획서의 것입니다.
 2. 문서의 칸을 누르면 그 칸만 고치는 칸이 됩니다. 한 줄 칸은 Enter, 어디서나 Ctrl+Enter로 닫고, Tab · Shift+Tab은 다음 · 앞 칸, Esc는 그 칸을 열 때로 되돌립니다(잘못 눌렀으면 Ctrl+Z로 버린 글을 되찾습니다). 작업 일자는 `2026-12-04` · `20261204` · `12/4` · `12-4` · `1204`로 치거나 달력(F4 · Alt+↓)에서 고릅니다. 해가 없으면 올해이고, 이미 지났으며 내년으로 90일 안이면 내년입니다.
 3. 칸 안에서 `@`를 치면 단계 · 작업 일자 · 현장 빈칸을 고릅니다. 고치는 동안은 `{1단계}` · `{작업일8}` 글자로, 나가면 값으로 보입니다.
 4. 단계는 왼쪽 여백의 손잡이로 옮기고, 줄 사이 `+`로 끼우고, 우클릭으로도 다룹니다. 번호 칸에서 Alt+위 · Alt+아래는 옮기기, Delete는 삭제입니다. 오른쪽 「단계」 목차에서 끌어도 옮깁니다. 구간은 번호 아래의 글을 눌러 바꿉니다. `단계 추가`는 고른 단계 바로 아래(없으면 맨 뒤)에 넣고, 담당은 바로 위 단계를 따릅니다.
 5. 오른쪽 「확인」의 줄을 누르면 그 자리로 가서 칸을 열고 걸린 글을 골라 둡니다. `괜찮음`은 그 줄에서만 넘기고, `모두 작업 일자로` · `모두 잇기`는 한꺼번에 바꿉니다.
+6. `docx 만들기`는 `문서\작업계획서`(설정 `workplan.outFolder`)에 `작업계획서_<제목>_<작업 일자>_v<n>.docx`를 새로 저장합니다. Word를 켜지 않고 있는 파일을 덮지 않습니다. 알림 줄의 `열기` · `폴더에서 보기`나 오른쪽 `만든 파일`에서 엽니다. 작업 일자가 없거나 없는 단계를 가리키면 누를 수 없고(이유는 툴팁), 지난 날짜 · 다른 오류가 남았으면 묻습니다.
 
 - 저장: 칸을 닫을 때와 구조를 바꿀 때 바로, 칸을 연 채 1초 쉬어도 저장합니다(`workplans.json`). 창이 뒤로 가거나 트레이로 숨거나 탭 · 모듈 · 계획서를 옮기거나 끝낼 때도 열린 칸의 글을 먼저 저장합니다. 작업 일자만은 칸을 닫을 때 넣고, 그때까지 머리에 `저장 안 됨`이 보입니다(치다 쉰 중간 날짜가 저장되지 않게). 화면이 숨으면(트레이 · 탭 · 모듈) 닫아 저장하고, 다른 앱을 잠깐 보면 다 친 날짜만 1초 뒤 저장합니다. 저장하지 못하면 머리에 이유가 보이고 글은 남으며(다른 계획서로 옮겨도 목록 줄에 `저장하지 못했습니다`로 남아 열어 볼 수 있음) Ctrl+S로 다시 저장합니다. 저장할 자리가 없어졌으면(다른 곳에서 고칠 수 없게 바뀜) 새 계획서로 저장합니다.
 - 다른 PC · 프로그램이 파일을 바꿨으면 저장하기 전에 다시 읽어 칸마다 합칩니다. 같은 칸을 다르게 고쳤으면 여기 글을 지키고 알립니다. 열린 칸의 글 · 포커스 · 조합은 건드리지 않고, 단계 순서가 바뀌었으면 글 속 `{n단계}`만 새 번호로 맞춥니다. 다른 곳에서 지운 계획서에 쓴 글이 있으면 되살립니다.
@@ -197,7 +198,7 @@ WorkTool은 실행에 쓴 터미널과 분리됩니다. 터미널을 닫아도 �
 - 작업 일자로 읽지 못한 글은 저장하지 않고 칸에 오류로 남겨 둡니다(다른 계획서에 다녀와도). 남은 채 끝내면 묻습니다.
 - 계획서 삭제는 묻지 않고 바로 하고 10초 동안 실행 취소를 둡니다.
 - 모르는 값이 든 계획서(더 새 판이 만든 것)는 읽기 전용, 모양이 깨진 항목은 이유만 보이고 파일에는 그대로 남습니다.
-- 짜임: `WorkplanData.psm1`(자료 · 번호 · 자리표 · 확인 · 합치기, 화면 없음) · `WorkplanDoc.psm1`(문서와 고치는 칸) · `WorkplanSide.psm1`(확인 · 목차) · `Workplan.psm1`(목록 · 저장 · 실행 취소 · 등록). 계획서 객체는 고치지 않고 바뀐 부분만 새로 만들어, 문서는 같은 객체인 단계를 다시 보지 않습니다.
+- 짜임: `WorkplanData.psm1`(자료 · 번호 · 자리표 · 확인 · 합치기, 화면 없음) · `WorkplanDoc.psm1`(문서와 고치는 칸) · `WorkplanSide.psm1`(확인 · 목차) · `WorkplanDocx.psm1`(docx 바이트, 화면 없음) · `Workplan.psm1`(목록 · 저장 · 실행 취소 · 등록). 계획서 객체는 고치지 않고 바뀐 부분만 새로 만들어, 문서는 같은 객체인 단계를 다시 보지 않습니다.
 
 ### 스크립트
 
@@ -316,7 +317,7 @@ wpf/
   core/
     Work.psm1             화면 밖 작업 (디스크 · 네트워크 · 다른 앱에 닿는 일, 파일 · 폴더 열기, 앱 전용 프로세스 끝내기)
     Records.psm1          기록 형식의 공통 틀 (날짜 · 시각 세 모양, 예전 CSV 값 읽기, 지운 표시, 예전 데이터 합치기, 탭이 같이 쓰는 찾기 식 해석). 디스크에 닿지 않는다
-    Storage.psm1          저장 (데이터 폴더, JSON 저장소, schema 변환 · 백업, 모르는 맨 위 키 보존, 예전 CSV 읽기)
+    Storage.psm1          저장 (데이터 폴더, JSON 저장소, schema 변환 · 백업, 모르는 맨 위 키 보존, 예전 CSV 읽기, 사용자 결과 파일)
     Calendar.psm1         달력 공용 데이터 (휴무일 holidays.json. 여러 탭이 같이 쓰는 날짜라 코어에 둔다)
     Settings.psm1         설정 (업무시간 검사 · 한 번에 저장, 바뀌면 처리기 호출)
     Theme.psm1            색 · 글자 · 치수 자원 (디자인 3판, 파스텔 7색, 대비 계산)
@@ -338,7 +339,7 @@ wpf/
     docs/                 문서: 폴더 트리 + 파일 목록, 원래 프로그램으로 열기 · 즐겨찾기 (Docs.psm1 · Test-Docs.ps1: 조회 취소 · 목록 가상화)
     active-tasks/         실행 창·탭 표, 선택 닫기, 수동/자동 새로 고침 (ActiveTasks.psm1 · Test-ActiveTasks.ps1: 전용 창 UIA 검사)
     workflows/            업무: 모듈을 고르는 틀 (Workflows.psm1 · Test-Workflows.ps1: 가짜 모듈로 고르기 · 기억 · 셸을 거친 키 · 저장 묻기 · 한 모듈 실패). 하위 폴더 하나 = 모듈 하나
-      workplan/           작업계획서 모듈: 문서 위에서 고치기 (Workplan.psm1 · WorkplanDoc.psm1 · WorkplanSide.psm1 · WorkplanData.psm1(화면 없음) · Test-Workplan.ps1: 계산 · Test-WorkplanView.ps1: 화면 · 저장 · 떠나기 · fixtures/)
+      workplan/           작업계획서 모듈: 문서 위에서 고치기 (Workplan.psm1 · WorkplanDoc.psm1 · WorkplanSide.psm1 · WorkplanData.psm1 · WorkplanDocx.psm1(화면 없음) · Test-Workplan.ps1: 계산 · Test-WorkplanDocx.ps1: docx · Test-WorkplanView.ps1: 화면 · 저장 · 떠나기 · fixtures/)
       scripts/            스크립트 모듈: 스크립트를 폼으로 실행 · 기록 (Scripts.psm1 · Test-Scripts.ps1: 스크립트 읽기 · 실행 · 취소 · 화면, 셸 · 틀과 함께 꽂은 한 바퀴, 저장소 scripts/의 약속 검사)
   build/Build-Bundle.ps1  파일 하나로 묶기 → ../dist/WorkTool-WPF.ps1 (탭 폴더의 .psm1만 넣고 검사 파일은 넣지 않는다)
   build/start-worktool.cmd · start-launcher.ps1  개인 PC ZIP의 콘솔 없는 실행 보조 파일 (start-launcher.ps1은 start-dev.cmd도 씀)
@@ -432,6 +433,7 @@ wpf/
   - 현재 화면에서 첫 보조 칸이 `Ctrl+Shift+B`에 참여합니다. 왼쪽 목록을 대상으로 삼으면 `-Side Left`로 만듭니다. 따로 접는 목차처럼 순환에서 뺄 칸은 `-Independent`를 줍니다.
 - 화면 안 칸의 키 소유권을 표시하려면 `Register-WtKeyOwner $칸 'Ctrl+B'`를 부릅니다. 그 칸(또는 그 안)에 포커스가 있는지 `Test-WtKeyOwned`로 확인합니다. 셸은 Ctrl+B를 가로채지 않습니다. `Ctrl+Shift+B`는 등록해도 넘기지 않습니다. 메모 편집 칸은 Ctrl+B를 굵게로 씁니다.
 - 탭 폴더 하나에 `.psm1`이 여럿이어도 됩니다(메모). 앱은 폴더의 `.psm1`을 모두 불러오고, `Register-WtAddon`은 그중 하나에서만 부릅니다.
+- 사용자가 받을 결과 파일(예: docx)은 `Start-WtOutputFile -Folder -Stem -Extension -Bytes -OnDone { param($r) }`로만 씁니다. 화면 밖에서 임시 이름에 다 쓴 다음 빈 번호로 옮기고 있는 파일을 덮지 않습니다. 되면 `Path` · `Number`, 안 되면 `Error`(이유)를 줍니다.
 - 디스크 · 네트워크에 닿는 일(사용자 · 저장 데이터에서 온 경로의 조회 · 읽기 · 열기)과 다른 앱에 묻는 일은 화면 스레드에서 하지 않고 `core/Work.psm1`로 화면 밖에서 합니다. 로컬처럼 보이는 경로도 끊긴 네트워크 드라이브일 수 있어서 모두 이 길로 갑니다. 탭은 실행 공간 · 스레드 · .NET 작업을 직접 만들지 않습니다(`tests/Test-Core.ps1`이 검사). 데이터 파일은 원래대로 `Get-WtStoreItems` · `Write-WtStore`를 쓰면 저장 모듈이 이 길로 갑니다.
   - `Start-WtWork { param($p) ... } -ArgumentList $p -OnDone { param($w) ... }`: PowerShell 코드를 화면 밖에서 돌리고, 끝나면 화면 스레드에서 `-OnDone`을 한 번 부릅니다(`$w.State` = done · failed · timedout, `$w.Result` · `$w.Error` · `$w.Context`). 기본 세션에는 명령이 없고 PowerShell 문법과 .NET만 됩니다. Get-ChildItem 같은 명령이 필요하면 `-Session Default`, STA 스레드가 필요한 .NET(UI Automation · 클립보드)은 `-Sta`. 탭 모듈의 함수는 `-Functions (Get-Command 함수이름)`으로 넘깁니다.
   - .NET 메서드 하나로 끝나는 일(파일 읽기 · 있는지 보기)은 `Start-WtWork -Call (New-WtCall ([System.IO.File]) ReadAllText $path)`처럼 실행 공간 없이 부릅니다. 가장 빠릅니다. 나머지 매개변수(`-OnDone` · `-TimeoutMs` · `-Key` · `-Context`)는 같고, 결과는 `$w.Result`입니다.

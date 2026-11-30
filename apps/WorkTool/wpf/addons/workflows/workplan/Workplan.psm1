@@ -7,8 +7,10 @@
 #   저장하기 전에 파일이 바깥에서 바뀌었으면 다시 읽어 칸마다 합친다(같은 칸이면 내 글을 지키고 알린다). 열린 칸의 글 · 포커스 · 조합은 건드리지 않는다.
 #   저장하지 못하면 글은 화면 · 기억에 남고(다른 계획서로 옮겨도 목록에 보이고 열 수 있다), 끝내기 전에 셸이 그 제목으로 묻는다.
 #   저장할 자리가 없어진 글(바깥에서 지워 되살릴 수 없음 · 고칠 수 없게 바뀜)은 새 계획서로 저장한다.
+# - docx: 조금씩 만들어(WorkplanDocx) 화면 밖에서 새 파일로 쓰고(Storage Start-WtOutputFile), 만든 파일을 계획서의 builds에 적는다. Word를 켜지 않고 저절로 열지도 않는다.
 # - 확인: 바뀐 뒤 300ms 쉬면 돈다. 치는 동안은 고치는 단계(또는 표지)만 다시 본다.
-# 저장소 workplans.json. 설정 workplan.badChars(쓰지 않는 기호) · workplan.last(마지막으로 연 계획서) · workplan.sideCollapsed(오른쪽 카드 접힘)
+# 저장소 workplans.json. 설정 workplan.badChars(쓰지 않는 기호) · workplan.last(마지막으로 연 계획서) · workplan.sideCollapsed(오른쪽 카드 접힘) ·
+# workplan.outFolder(docx 저장 폴더, 빈 글이면 문서\작업계획서)
 # 단축키(이 모듈이 골라져 있을 때): Ctrl+N 빈 계획서 · Ctrl+S 저장 · Ctrl+Z · Ctrl+Y(칸 밖). 단계는 WorkplanDoc의 머리 주석
 
 $ErrorActionPreference = 'Stop'
@@ -49,9 +51,13 @@ $script:notice = $null         # 알림 줄의 실행 취소 @{ Kind; Before; Af
 $script:filling = $false
 $script:rows = $null
 $script:timers = @{}
+$script:making = $null         # docx를 만드는 중 @{ Id; Plan; Build; Work }
+$script:builtLast = $null      # 방금 적은 만든 파일 @{ Name; Path }. 계획서 쓰기가 나중에 실패하면 그 이름을 알린다
+$script:setClipboard = { param($Text) [System.Windows.Clipboard]::SetText($Text) }   # 검사가 바꿔 끼운다
 
 Register-WtSettingDefault 'workplan.badChars' '·→…–—'
 Register-WtSettingDefault 'workplan.last' ''
+Register-WtSettingDefault 'workplan.outFolder' ''
 
 # 오늘. 검사가 바꿔 끼운다
 function Get-WtPlanToday { [datetime]::Today }
@@ -628,6 +634,7 @@ function Invoke-WtPlanCheck {
     $script:checkScopes.Clear()
     Set-WtPlanDocIssues $script:issues
     Update-WtPlanChecks $script:plan $script:issues $counts $today $script:readOnly
+    Update-WtPlanDocx
 }
 
 <#
@@ -688,16 +695,18 @@ function Convert-WtPlanCheck([string]$Check) {
 
 # ---- 알림 줄 ------------------------------------------------------------------------------------
 
-# 문서 아래 한 줄을 10초 보인다. -Undo가 있으면 실행 취소 단추를 둔다
-function Show-WtPlanNotice([string]$Text, $Undo) {
+# 문서 아래 한 줄을 10초 보인다(-Stay면 다음 알림까지). -Undo가 있으면 실행 취소 단추를, 만든 파일(Kind file)이면 열기 · 폴더에서 보기를 둔다
+function Show-WtPlanNotice([string]$Text, $Undo, [switch]$Stay) {
     $script:notice = $Undo
     if (-not $script:ui.Count) { return }
     $script:ui.NoticeText.Text = $Text
     $script:ui.NoticeText.ToolTip = $Text
-    $script:ui.NoticeUndo.Visibility = if ($Undo) { 'Visible' } else { 'Collapsed' }
+    $file = $Undo -and $Undo.Kind -ceq 'file'
+    $script:ui.NoticeUndo.Visibility = if ($Undo -and -not $file) { 'Visible' } else { 'Collapsed' }
+    foreach ($button in $script:ui.NoticeOpen, $script:ui.NoticeReveal) { $button.Visibility = if ($file) { 'Visible' } else { 'Collapsed' } }
     $script:ui.Notice.Visibility = 'Visible'
     (Get-WtPlanDocument).Room = 44   # 커서 줄이 알림 줄에 가리지 않게
-    if ($script:timers.Notice) { $script:timers.Notice.Stop(); $script:timers.Notice.Start() }
+    if ($script:timers.Notice) { $script:timers.Notice.Stop(); if (-not $Stay) { $script:timers.Notice.Start() } }
 }
 function Hide-WtPlanNotice {
     $script:notice = $null
@@ -708,7 +717,7 @@ function Hide-WtPlanNotice {
 # 알림의 실행 취소: 그 일만 되돌린다. 그 뒤에 고친 다른 칸은 그대로 둔다(합치기). 되돌린 것도 실행 취소 한 단위다
 function Undo-WtPlanNotice {
     $notice = $script:notice
-    if (-not $notice) { return }
+    if (-not $notice -or $notice.Kind -ceq 'file') { return }
     if ($notice.Kind -eq 'delete') { Hide-WtPlanNotice; Restore-WtPlanItem $notice.Id; if (Test-WtPlanFocusLost) { Set-WtPlanListFocus }; return }
     Close-WtPlanCell
     Hide-WtPlanNotice
@@ -722,6 +731,153 @@ function Undo-WtPlanNotice {
     Set-WtPlan $next $before $null
     if ($place) { Show-WtPlanCell $place }
     Restore-WtPlanFocus $place
+}
+
+# ---- docx 만들기 ---------------------------------------------------------------------------------
+
+function Get-WtPlanOutFolder {
+    $folder = ([string](Get-WtSetting 'workplan.outFolder')).Trim()
+    if ($folder) { $folder } else { [System.IO.Path]::Combine([Environment]::GetFolderPath('MyDocuments'), '작업계획서') }
+}
+
+# docx를 만들 수 없는 이유. 만들 수 있으면 빈 글
+function Get-WtPlanDocxBlock {
+    if (-not $script:plan) { return '열린 계획서가 없습니다.' }
+    if ($script:readOnly) { return "고칠 수 없는 계획서라 만들지 않습니다. ($($script:problem))" }
+    if ($script:dateTexts[$script:planId]) { return '작업 일자를 날짜로 읽지 못했습니다.' }
+    if ($null -eq (ConvertFrom-WtDateText $script:plan.date)) { return '작업 일자를 적으면 만들 수 있습니다.' }
+    $lost = @($script:issues | Where-Object Check -CEQ '단계 참조').Count
+    if ($lost) { return "없는 단계를 가리키는 곳이 ${lost}곳 있습니다." }
+    ''
+}
+function Update-WtPlanDocx {
+    if (-not $script:ui.Count) { return }
+    $why = Get-WtPlanDocxBlock
+    $script:ui.Docx.IsEnabled = -not $why
+    $script:ui.Docx.ToolTip = if ($why) { $why } else { "저장 폴더: $(Get-WtPlanOutFolder)" }
+}
+
+# 누름: 열린 칸을 닫고 저장한 뒤 다시 확인하고, 오류가 남았으면 묻는다
+function Invoke-WtPlanDocx {
+    if ($script:making -or -not $script:plan) { return }
+    Close-WtPlanCell
+    if ($script:timers.Save) { $script:timers.Save.Stop() }
+    # 저장하지 못한 글로 만들지 않는다
+    if (-not (Save-WtPlanNow) -or ($script:loaded -and (Get-WtDataWriteStatus (Get-WtStorePath 'workplans')).State -eq 'failed')) { Show-WtPlanNotice '계획서를 저장하지 못해 docx를 만들지 않았습니다.' -Stay; return }
+    Update-WtPlanDay
+    if ($script:checkAll -or $script:checkScopes.Count) { Invoke-WtPlanCheck }
+    $why = Get-WtPlanDocxBlock
+    if ($why) { Update-WtPlanDocx; Show-WtPlanNotice "docx를 만들지 않았습니다. $why"; Restore-WtPlanFocus $(if ($script:dateTexts[$script:planId]) { 'date' } else { '' }); return }
+    $ask = Get-WtPlanDocxAsk
+    if ($ask) {
+        $id = $script:planId
+        switch (Read-WtPlanDocxChoice $ask.Title $ask.Lines) {
+            'fix' { if ($script:planId -ceq $id) { Open-WtPlanIssue $ask.First }; return }
+            'make' { if ($script:planId -cne $id) { return } }
+            default { [void]$script:ui.Docx.Focus(); return }
+        }
+    }
+    $script:making = @{ Id = $script:planId; Plan = $script:plan; Build = (New-WtWorkplanDocxBuild $script:plan); Work = $null }
+    Show-WtPlanNotice 'docx를 만드는 중…' -Stay
+    Step-WtPlanDocx
+}
+
+# 물을 것: 작업 일자가 지났거나(만든 파일이 있는 지난 작업도) 다른 오류가 남았다. 경고는 묻지 않는다. 없으면 $null
+function Get-WtPlanDocxAsk {
+    $today = (Get-WtPlanToday).Date
+    $date = ConvertFrom-WtDateText $script:plan.date
+    $past = ($today - $date).Days
+    $errors = @($script:issues | Where-Object Level -CEQ 'error')
+    if ($past -le 0 -and -not $errors.Count) { return }
+    $lines = @(if ($past -gt 0) { "작업 일자 $($date.ToString('yyyy-MM-dd (ddd)', $script:ko)), 오늘 $($today.ToString('yyyy-MM-dd (ddd)', $script:ko))" }
+        foreach ($check in (Get-WtWorkplanChecks)) { $count = @($errors | Where-Object Check -CEQ $check.Name).Count; if ($count -and $check.Name -cne '작업 일자') { "$($check.Name) ${count}건" } })
+    $title = if ($past -gt 0) { "작업 일자가 ${past}일 지났습니다. 이대로 만들까요?" } else { "오류가 $($errors.Count)건 있습니다. 이대로 만들까요?" }
+    @{ Title = $title; Lines = $lines; First = $(if ($past -gt 0) { [pscustomobject]@{ Start = $null } } else { $errors[0] }) }
+}
+function New-WtPlanDocxDialog([string]$Title, [string[]]$Lines) {
+    $dialog = New-WtModal $Title
+    foreach ($text in $Lines) { $line = New-WtText $text; $line.TextWrapping = 'Wrap'; [void](Add-WtChild $dialog.Body $line) }
+    $fix = New-WtButton '고치기' -Kind Primary; $fix.IsDefault = $true
+    $make = New-WtButton '이대로 만들기'
+    $cancel = New-WtButton '취소'; $cancel.IsCancel = $true
+    $dialog.Window.Tag = @{ Choice = 'cancel'; Focus = $fix }
+    foreach ($pair in @($fix, 'fix'), @($make, 'make')) {
+        $pair[0].Tag = @{ Window = $dialog.Window; Choice = $pair[1] }
+        $pair[0].Add_Click({ param($s, $e) $s.Tag.Window.Tag.Choice = $s.Tag.Choice; $s.Tag.Window.DialogResult = $true })
+    }
+    foreach ($button in $fix, $make, $cancel) { [void](Add-WtChild $dialog.Buttons $button) }
+    $dialog.Window.Add_ContentRendered({ param($s, $e) [void]$s.Tag.Focus.Focus() })
+    $dialog
+}
+function Read-WtPlanDocxChoice([string]$Title, [string[]]$Lines) {
+    $dialog = New-WtPlanDocxDialog $Title $Lines
+    [void]$dialog.Window.ShowDialog()
+    [string]$dialog.Window.Tag.Choice
+}
+
+# 조금씩 만들고, 다 되면 화면 밖에서 쓴다. 만드는 동안 글을 쳐도 누를 때의 계획서로 만든다
+function Step-WtPlanDocx {
+    $making = $script:making
+    if (-not $making -or $making.Work) { return }
+    try {
+        if (Step-WtWorkplanDocxBuild $making.Build 15) { [void]$script:ui.Root.Dispatcher.BeginInvoke([System.Windows.Threading.DispatcherPriority]::Background, [Action]{ Step-WtPlanDocx }); return }
+        $bytes = Complete-WtWorkplanDocxBuild $making.Build
+        $name = Get-WtWorkplanFileName $making.Plan @()
+        $making.Build = $null
+        $making.Work = Start-WtOutputFile -Folder (Get-WtPlanOutFolder) -Stem $name.Stem -Extension '.docx' -After $name.After -Bytes $bytes -Context $making -WaitMs 150 -OnDone { param($result) Complete-WtPlanDocx $result }
+    } catch { $script:making = $null; Show-WtPlanNotice "docx를 만들지 못했습니다. $($_.Exception.Message)" -Stay }
+}
+
+# 썼다(또는 쓰지 못했다): 만든 파일을 계획서에 적고 알린다
+function Complete-WtPlanDocx($Result) {
+    $making = $Result.Context
+    $script:making = $null
+    if ($Result.Error) { Show-WtPlanNotice "docx를 만들지 못했습니다. $($Result.Error)$(if ($Result.Late) { ' 늦게 저장될 수 있으니 폴더를 확인하세요.' })" -Stay; return }
+    $name = [System.IO.Path]::GetFileName($Result.Path)
+    $text = "v$($Result.Number)$(if ("$($Result.Number)"[-1] -cin '2', '4', '5', '9') { '를' } else { '을' }) 저장했습니다."
+    if ($script:planId -cne $making.Id) { $text = "「$(Get-WtPlanTitle $making.Plan)」 $text" }
+    $why = Add-WtPlanBuild $making.Id ([pscustomobject]@{ at = (Get-WtStamp); path = $Result.Path; n = $Result.Number })
+    if ($why) { $text = "파일은 저장했지만 계획서에 적지 못했습니다: $name" }
+    else { $script:builtLast = @{ Name = $name; Path = $Result.Path } }
+    Show-WtPlanNotice $text @{ Kind = 'file'; Path = $Result.Path } -Stay:([bool]$why)
+}
+
+# 만든 파일을 계획서에 적고 저장한다. 실행 취소로 돌아가지 않는다. 적지 못했으면 이유
+function Add-WtPlanBuild([string]$Id, $Build) {
+    $with = { param($plan) $next = $plan.PSObject.Copy(); Set-WtField $next 'builds' @(@($plan.builds) + $Build); $next }
+    try {
+        if ($script:planId -ceq $Id -and $script:plan -and -not $script:readOnly) {
+            $script:plan = & $with $script:plan
+            Set-WtPlanDocPlan $script:plan
+            $script:dirty = $true
+            [void](Save-WtPlanNow)
+            Add-WtPlanCheck -All   # 만든 파일 줄 · 지난 작업의 작업 일자
+            Invoke-WtPlanCheck
+            return $script:saveError
+        }
+        # 그사이 다른 계획서로 옮겼다
+        $kept = $script:held[$Id]
+        if ($kept) { $kept.Plan = & $with $kept.Plan }
+        else {
+            $entry = Find-WtPlanEntry $Id
+            if (-not $entry -or $entry.State -ne 'ok') { return '계획서가 없습니다.' }
+            $kept = $script:held[$Id] = @{ Plan = (& $with $entry.Item); Base = $entry.Item; Error = '' }
+        }
+        if (Save-WtPlanHeld $Id) { '' } else { Update-WtPlanList; [string]$kept.Error }
+    } catch { $_.Exception.Message }
+}
+
+# 만든 파일: 열기 · 폴더에서 보기 · 경로 복사
+function Invoke-WtPlanFile([string]$What, [string]$Path) {
+    $lost = "찾을 수 없습니다. 옮기거나 지웠습니다.`n$Path"
+    switch ($What) {
+        'open' { Open-WtPath $Path -NotFound $lost }
+        'reveal' { Open-WtPath $Path -Reveal -NotFound $lost }
+        'copy' {
+            try { & $script:setClipboard $Path } catch { Show-WtMessage '클립보드를 다른 프로그램이 쓰고 있어서 복사하지 못했습니다. 다시 누르세요.' 'WorkTool' 'Warning'; return }
+            Show-WtPlanNotice '경로를 복사했습니다.'
+        }
+    }
 }
 
 # ---- 목록 --------------------------------------------------------------------------------------
@@ -1058,6 +1214,7 @@ function Update-WtPlanHead {
     Set-WtResource $ui.Title Foreground $(if ($title -ceq '제목 없음') { 'B.Text.Tertiary' } else { 'B.Text.Primary' })
     $ui.AddStep.IsEnabled = $null -ne $script:plan -and -not $script:readOnly
     Update-WtPlanAddStepTip
+    Update-WtPlanDocx
 }
 
 # 불러오는 중 · 읽지 못함 · 비어 있음 · 고칠 수 없는 항목 · 문서
@@ -1091,7 +1248,7 @@ function New-WtPlanView {
     foreach ($timer in $script:timers.Values) { $timer.Stop() }
     $script:loaded = $false; $script:loading = $false; $script:loadError = ''; $script:store = $null; $script:stamp = ''; $script:entries = @(); $script:notice = $null
     $script:planId = ''; $script:plan = $null; $script:base = $null; $script:dirty = $false; $script:typing = $false; $script:saveError = ''; $script:readOnly = $false; $script:problem = ''
-    $script:undo.Clear(); $script:redo.Clear(); $script:issues = @(); $script:held = @{}; $script:dateTexts = @{}; $script:checkAll = $false; $script:checkScopes.Clear()
+    $script:undo.Clear(); $script:redo.Clear(); $script:issues = @(); $script:held = @{}; $script:dateTexts = @{}; $script:checkAll = $false; $script:checkScopes.Clear(); $script:making = $null; $script:builtLast = $null
     $script:timers = @{}
     foreach ($spec in @('Save', 1000, { $script:timers.Save.Stop(); Save-WtPlanDraft }), @('Check', 300, { Invoke-WtPlanCheck }), @('Notice', 10000, { Hide-WtPlanNotice }), @('Day', 60000, { Update-WtPlanDay })) {
         $timer = [System.Windows.Threading.DispatcherTimer]::new()
@@ -1109,9 +1266,10 @@ function New-WtPlanView {
     $buttons = New-WtStack Horizontal 8; Set-WtStyle $buttons 'Plan.HeadButtons'
     $addStep = New-WtButton '단계 추가' -Icon 0xE710
     $addStep.Add_Click({ Add-WtPlanStepHere })
-    # docx 만들기는 다음 판에서 넣는다(설계 「순서」 4). 자리와 강조는 미리 잡아 둔다
-    $docx = New-WtButton 'docx 만들기' -Kind Primary -Icon 0xE74E -ToolTip 'docx 만들기는 다음 버전에서 쓸 수 있습니다.'
+    $docx = New-WtButton 'docx 만들기' -Kind Primary -Icon 0xE74E
     $docx.IsEnabled = $false
+    [System.Windows.Controls.ToolTipService]::SetShowOnDisabled($docx, $true)
+    $docx.Add_Click({ Invoke-WtPlanDocx })
     $more = New-WtButton '' -Kind Icon -Icon 0xE712 -ToolTip '더 보기'
     [System.Windows.Automation.AutomationProperties]::SetName($more, '더 보기')
     Set-WtPlanButtonMenu $more { param($menu) Close-WtPlanCell; Update-WtPlanMoreMenu $menu } -Right
@@ -1139,7 +1297,7 @@ function New-WtPlanView {
         Save = { param($ByUser) if ($ByUser) { Save-WtPlanByUser } else { Save-WtPlanDraft } }
         Act = { param($What, $Arg) Invoke-WtPlanAct $What $Arg }
         Step = { param($Id) Set-WtPlanOutlineCurrent $Id; Update-WtPlanAddStepTip }
-        DateText = { param($Text) if ($Text) { $script:dateTexts[$script:planId] = $Text } else { $script:dateTexts.Remove($script:planId) } }
+        DateText = { param($Text) if ($Text) { $script:dateTexts[$script:planId] = $Text } else { $script:dateTexts.Remove($script:planId) }; Update-WtPlanDocx }
     }
     $body = [System.Windows.Controls.DockPanel]::new()
     [System.Windows.Controls.DockPanel]::SetDock($head, 'Top')
@@ -1150,10 +1308,14 @@ function New-WtPlanView {
     $line = [System.Windows.Controls.DockPanel]::new(); $line.HorizontalAlignment = 'Left'
     $undo = New-WtButton '실행 취소' -Kind Link; Set-WtStyle $undo 'Plan.NoticeUndo'
     $undo.Add_Click({ Undo-WtPlanNotice })
-    [System.Windows.Controls.DockPanel]::SetDock($undo, 'Right')
+    $open = New-WtButton '열기' -Kind Link; $reveal = New-WtButton '폴더에서 보기' -Kind Link
+    $open.Add_Click({ if ($script:notice) { Invoke-WtPlanFile 'open' $script:notice.Path } })
+    $reveal.Add_Click({ if ($script:notice) { Invoke-WtPlanFile 'reveal' $script:notice.Path } })
+    foreach ($x in $open, $reveal) { Set-WtStyle $x 'Plan.NoticeUndo'; $x.Visibility = 'Collapsed' }
     $noticeText = New-WtText '' 'Plan.NoticeText'
     [System.Windows.Automation.AutomationProperties]::SetLiveSetting($noticeText, 'Polite')
-    foreach ($x in $undo, $noticeText) { [void]$line.Children.Add($x) }
+    foreach ($x in $undo, $reveal, $open) { [System.Windows.Controls.DockPanel]::SetDock($x, 'Right') }   # 오른쪽부터 놓는다: 글 · 열기 · 폴더에서 보기
+    foreach ($x in $undo, $reveal, $open, $noticeText) { [void]$line.Children.Add($x) }
     $notice.Child = $line
     $state = [System.Windows.Controls.ContentControl]::new(); $state.Focusable = $false; $state.Visibility = 'Collapsed'; $state.Margin = [System.Windows.Thickness]::new(24)
     $layers = [System.Windows.Controls.Grid]::new()
@@ -1169,6 +1331,7 @@ function New-WtPlanView {
         Again = { Invoke-WtPlanCheck }
         Go = { param($Id) Close-WtPlanCell; Hide-WtPlanSideOverlay; Show-WtPlanStep $Id }
         Act = { param($What, $Arg) Invoke-WtPlanAct $What $Arg }
+        File = { param($What, $Path) Invoke-WtPlanFile $What $Path }
     }
     [System.Windows.Controls.Grid]::SetColumn($side, 1)
     [void]$grid.Children.Add($side)
@@ -1176,10 +1339,19 @@ function New-WtPlanView {
     $grid.Add_IsVisibleChanged({ param($s, $e) if (-not $s.IsVisible) { try { Save-WtPlanHidden } catch { Show-WtError $_ '작업계획서 저장' } } else { Update-WtPlanDay } })
 
     $script:ui = @{ Root = $grid; Card = $card; Head = $head; Title = $title; StatusKey = $null; Status = $status; StatusIcon = $statusIcon; StatusText = $statusText; AddStep = $addStep; Docx = $docx; More = $more; StateButton = $null
-        Doc = $doc; State = $state; Notice = $notice; NoticeText = $noticeText; NoticeUndo = $undo; Side = $side }
+        Doc = $doc; State = $state; Notice = $notice; NoticeText = $noticeText; NoticeUndo = $undo; NoticeOpen = $open; NoticeReveal = $reveal; Side = $side }
     if (-not $script:writeHandler) {
         $script:writeHandler = $true
-        Register-WtDataWriteHandler { param($path, $state) if ($script:ui.Count -and $path -ieq (Get-WtStorePath 'workplans')) { Update-WtPlanStatus } }
+        Register-WtDataWriteHandler {
+            param($path, $state)
+            if (-not $script:ui.Count -or $path -ine (Get-WtStorePath 'workplans')) { return }
+            Update-WtPlanStatus
+            # 만든 파일을 적은 저장이 나중에 실패했다: 파일 이름을 알린다(글은 저장 통로가 들고 있다)
+            if ($script:builtLast) {
+                if ($state -eq 'failed') { Show-WtPlanNotice "파일은 저장했지만 계획서를 저장하지 못했습니다: $($script:builtLast.Name)" @{ Kind = 'file'; Path = $script:builtLast.Path } -Stay }
+                if ($state -ne 'writing') { $script:builtLast = $null }
+            }
+        }
     }
     Update-WtPlanHead
     Update-WtPlanStatus
@@ -1203,6 +1375,7 @@ function Update-WtPlanView {
     }
     Update-WtPlanStatus
     Update-WtPlanDay
+    Test-WtPlanBuilds -Again
     if (-not $script:saveError) { foreach ($id in @($script:held.Keys)) { [void](Save-WtPlanHeld $id) } }
 }
 
@@ -1280,6 +1453,9 @@ function Read-WtPlanDateChoice([string]$Title, [string]$Text) {
 
 function Stop-WtPlan {
     foreach ($timer in $script:timers.Values) { $timer.Stop() }
+    # 쓰는 중인 docx는 잠깐 기다려 만든 파일을 적는다
+    if ($script:making -and -not $script:making.Work) { while (Step-WtWorkplanDocxBuild $script:making.Build 1000) { }; Step-WtPlanDocx }
+    if ($script:making -and $script:making.Work) { [void](Wait-WtWork $script:making.Work -Milliseconds 3000) }
     if ($script:ui.Count -and $script:dirty) { [void](Save-WtPlanNow) }
 }
 
@@ -1295,7 +1471,7 @@ Register-WtPart -Parent 'workflows' -Id 'workplan' -Title '작업계획서' -Ico
     -SavePending { Save-WtPlanAll } `
     -ConfirmExit @{ Pending = { Test-WtPlanDateStuck }; Confirm = { Confirm-WtPlanExit } } `
     -OnExit { Stop-WtPlan } `
-    -Help @('작업계획서를 문서 위에서 바로 고칩니다. 단계를 끼우거나 옮기면 번호와 참조가 따라 바뀝니다.', '틀린 날짜 · 끊긴 참조 · 빈칸을 오른쪽 확인에 모아 보입니다.') `
+    -Help @('작업계획서를 문서 위에서 바로 고칩니다. 단계를 끼우거나 옮기면 번호와 참조가 따라 바뀝니다.', '틀린 날짜 · 끊긴 참조 · 빈칸을 오른쪽 확인에 모아 보입니다.', 'docx 만들기는 문서\작업계획서 폴더에 새 파일로 저장합니다. Word를 켜지 않고, 있는 파일을 덮어쓰지 않습니다.') `
     -Shortcuts @(
         @('Ctrl + N', '빈 계획서 만들기'), @('Ctrl + S', '저장'), @('Ctrl + Z / Ctrl + Y', '칸 밖에서 계획서 실행 취소 / 다시 실행'),
         @('Enter / F2', '고른 칸 고치기'), @('Tab / Shift + Tab', '칸 안에서 다음 / 앞 칸'), @('Ctrl + Enter', '칸 닫기'), @('Esc', '칸을 열 때로 되돌리고 닫기'),

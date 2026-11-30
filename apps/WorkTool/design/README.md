@@ -656,10 +656,12 @@ C의 본문·본문 강조·코드 13은 모두 14로 올립니다. C의 `Text.R
 - 자리표 바탕: 날짜 · 단계 `B.Fill.Selected.Nav`(`T`), 빈칸 `B.Status.Warning.Bg`·`.Text`, 현장 빈칸 `B.Status.Neutral.Bg`·`.Text`, 지난 계획서 날짜 · 없는 단계 · 틀린 요일 `B.Status.Error.Bg`·`.Text`. 보는 칸은 글자 바탕만 칠하고(인라인 코드와 같음), 고치는 칸은 글자 뒤에 모서리 2 · 좌우 1 넓게 칠합니다.
 - 작업 일자 칸: 고칠 때 글 + 간격 4 + 요일 `B.Text.Tertiary`, 오른쪽 끝에 달력 단추 24(`Calendar E787` 14, 툴팁 `달력에서 고르기 (F4)`, Alt+↓도 됨). 오류는 같은 줄 오른쪽에 `EB90` 12 + 간격 4 + `F.Caption`·`B.Status.Error.Text`, 칸 선 2 `B.Status.Error.Icon`이라 줄 높이가 그대로입니다.
 - 단계 손잡이: 왼쪽 -22, 20 × 28, 모서리 4, 바탕 `B.Fill.Hover.Surface`, 점 3 × 6개 `B.Text.Secondary`, 커서는 위아래입니다. 줄 위에서 4입니다. `+`는 왼쪽 -24, 24 × 24, 글리프 12이고 왼쪽 여백 · 단계 칸에 올렸을 때 가까운 줄 사이에 보입니다. `+`에 올리면 `B.Accent` · `B.OnAccent`와 넣을 자리 선 2 `B.Accent`(왼쪽 -12부터)가 보입니다. `+`가 그 줄 위에 있으면 손잡이는 14에 둡니다.
-- 알림 줄: 문서 카드 아래에 겹쳐 높이 36 · 좌우 24, 바탕 `B.Bg.Surface` · 위 선 1 `B.Border.Muted`, 글 `F.Caption`·`B.Text.Secondary` + `실행 취소`(`Btn.Link`)입니다. 10초 뒤 사라집니다. 겹쳐 뜨므로 문서가 밀리지 않습니다.
+- 알림 줄: 문서 카드 아래에 겹쳐 높이 36 · 좌우 24, 바탕 `B.Bg.Surface` · 위 선 1 `B.Border.Muted`, 글 `F.Caption`·`B.Text.Secondary` + `실행 취소`(`Btn.Link`)입니다. docx를 만들었으면 `열기` · `폴더에서 보기`(`Btn.Link`)입니다. 10초 뒤 사라지고, 만드는 중과 실패는 다음 알림까지 남습니다. 겹쳐 뜨므로 문서가 밀리지 않습니다.
 - `@` 메뉴: 7절 메뉴와 같은 면(최소 폭 300 · 최대 400, 최대 높이 336), 줄 32, 오른쪽에 `F.Caption`·`B.Text.Tertiary`. 고른 줄은 `B.Fill.Hover.Surface`, 고정 항목 위에 구분선입니다. 커서 줄 아래에 열고 화면 아래가 모자라면 위로 뒤집습니다.
 - 오른쪽 카드: 6절 공용 보조 칸(폭 288)입니다. 제목 자리에 `확인 n` · `단계 n`을 오가는 단추를 둡니다: 높이 28, 좌우 12, 바탕 `B.Bg.Subtle` 모서리 4 안에서 고른 것만 `B.Bg.Surface` + 선 1 `B.Border.Strong`, 개수 `F.Caption`·`B.Text.Tertiary`입니다.
   - 확인: 좌우 16. 묶음 머리 32(아이콘 14 + 간격 8 + `F.BodyStrong`, 오른쪽 끝 개수 `F.Caption`), 줄 28(자리 `F.Caption` 최소 48 + 간격 8 + 글 `F.Body` 말줄임), 묶음 사이 선 1 `B.Border.Muted` 위아래 8. 줄에 올리거나 포커스가 있으면 오른쪽 끝에 `괜찮음`(`Btn.Link`)이 보입니다. 한 확인에 30줄까지 보이고 나머지는 `n건 더`입니다.
+  - 만든 파일: 두 줄(48, `v2` `F.Body` · 시각 `F.Caption`) 단추, 좌우 -12, 아래 선 1 `B.Border.Muted`, 올림 `B.Fill.Hover.Surface`. 파일이 없으면 비활성이고 글은 `B.Text.Disabled`, 이유는 툴팁입니다. 우클릭은 `폴더에서 보기`(`FolderOpen E838`) · `경로 복사`(`Copy E8C8`)입니다.
+  - docx를 묻는 창: 공통 대화상자(480). 제목 + 오류 한 줄씩 + `고치기`(강조, 기본) · `이대로 만들기` · `취소`입니다.
   - 단계: 줄 28, 번호 `F.Caption` 오른쪽 맞춤 폭 20 + 간격 8 + 이름. 구간이 바뀔 때마다 구간 이름 줄(28, `F.Caption`·`B.Text.Tertiary`)을 둡니다. 끌면 놓을 자리에 선 2 `B.Accent`이고, 위 · 아래 끝에 대면 천천히 스크롤합니다.
   - 창 폭 1200 미만에서 겹쳐 열었을 때 줄을 누르면 카드를 접습니다(접힘 설정은 그대로). 누른 자리를 가리지 않기 위해서입니다.
 
@@ -674,6 +676,7 @@ C의 본문·본문 강조·코드 13은 모두 14로 올립니다. C의 `Text.R
 | 근태·Recent | `E823` |
 | 메모·EditNote | `E70B` |
 | 문서·Folder | `E8B7` |
+| 폴더에서 보기·탐색기에서 열기·FolderOpen | `E838` |
 | 업무·Work | `E821` |
 | 업무 스크립트 모듈·스크립트·CommandPrompt | `E756` |
 | 활성 작업·TaskView | `E7C4` |

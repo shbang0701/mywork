@@ -26,6 +26,7 @@
     Set-WtWorkplanAllowed -Plan -Issue: 허용할 확인 결과들을 받아 복사본에 적는다.
     Convert-WtWorkplanIssue -Plan -Issue: 확인 결과들을 받아 Plan · Changed를 돌려준다.
     Get-WtWorkplanFileName -Plan -Existing: 기존 파일 이름 목록을 받아 Name · N을 돌려준다.
+    Stem은 번호 앞의 이름, After는 이미 쓴 가장 큰 번호다(Storage의 Start-WtOutputFile에 준다).
 
     화면이 쓰는 것: Find-WtWorkplanEditTokens(고치는 글의 자리표 자리) · ConvertTo-WtWorkplanEditOffset(저장한 글 자리 → 고치는 글 자리) ·
     Get-WtWorkplanEditMoves(열린 글의 번호를 새 순서로) · Move-WtWorkplanEditObjects(줄마다 든 명령 표시를 글을 따라 옮김) · Test-WtWorkplanConvert(한꺼번에 바꿀 것이 있는지) ·
@@ -1023,7 +1024,7 @@ function Get-WtWorkplanFileName($Plan, [string[]]$Existing) {
     }
     if ($max -eq [long]::MaxValue) { throw '다음 파일 판 번호를 만들 수 없습니다.' }
     $n = $max + 1L
-    [pscustomobject]@{ Name = "$prefix$($n.ToString($script:inv)).docx"; N = $n }
+    [pscustomobject]@{ Name = "$prefix$($n.ToString($script:inv)).docx"; N = $n; Stem = $prefix; After = $max }
 }
 
 Export-ModuleMember -Function New-WtWorkplan, Copy-WtWorkplan, Get-WtWorkplanStore, Save-WtWorkplan, Remove-WtWorkplan, Restore-WtWorkplan,

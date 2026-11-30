@@ -90,6 +90,38 @@ $script:io = @{
         $rows = if ($text.Trim()) { @(ConvertFrom-Csv -InputObject $text) } else { @() }
         @{ Rows = $rows; Sha256 = [Convert]::ToHexString([System.Security.Cryptography.SHA256]::HashData($bytes)); Encoding = $enc }
     }
+    # 결과 파일(Start-WtOutputFile): 임시 이름에 다 쓴 다음 빈 번호로 옮긴다. 옮기기는 있는 파일을 덮지 않는다(그사이 생긴 이름이면 다음 번호로).
+    # 시간이 지나 취소됐으면 옮기지 않는다(늦게 답이 와도 파일이 생기지 않게). 옮기기를 시작했으면 Committed다. 실패하면 임시 파일 이름(Temp)도 준다
+    Output = {
+        param($folder, $stem, $extension, [long]$after, [byte[]]$bytes)
+        [void][System.IO.Directory]::CreateDirectory($folder)
+        $n = $after
+        foreach ($path in [System.IO.Directory]::EnumerateFileSystemEntries($folder, "*$extension")) {
+            $name = [System.IO.Path]::GetFileName($path)
+            if ($name.Length -le $stem.Length + $extension.Length -or -not $name.StartsWith($stem, [System.StringComparison]::OrdinalIgnoreCase)) { continue }
+            $digits = $name.Substring($stem.Length, $name.Length - $stem.Length - $extension.Length)
+            $found = 0L
+            if ($digits -cmatch '^[0-9]+$' -and [long]::TryParse($digits, [ref]$found) -and $found -gt $n) { $n = $found }
+        }
+        $temp = [System.IO.Path]::Combine($folder, "~$([guid]::NewGuid().ToString('N')).tmp")
+        $file = [System.IO.FileStream]::new($temp, [System.IO.FileMode]::CreateNew, [System.IO.FileAccess]::Write, [System.IO.FileShare]::None)
+        $why = ''
+        try {
+            try { $file.Write($bytes, 0, $bytes.Length); $file.Flush($true) } finally { $file.Dispose() }
+            for ($try = 0; $try -lt 1000; $try++) {
+                if ($n -ge [long]::MaxValue) { break }
+                $n++
+                $target = [System.IO.Path]::Combine($folder, "$stem$n$extension")
+                if ([System.IO.Path]::Exists($target)) { continue }
+                [System.Threading.Monitor]::Enter($WtCancel.SyncRoot)
+                try { if ($WtCancel.Value) { return @{ Error = 'canceled'; Temp = $temp } }; $WtCancel.Committed = $true } finally { [System.Threading.Monitor]::Exit($WtCancel.SyncRoot) }
+                try { [System.IO.File]::Move($temp, $target); return @{ Path = $target; Number = $n } }
+                catch [System.IO.IOException] { if (-not [System.IO.Path]::Exists($target)) { throw }; $WtCancel.Committed = $false }
+            }
+            $why = '비어 있는 파일 번호를 찾지 못했습니다.'
+        } catch { $why = $_.Exception.GetBaseException().Message }
+        @{ Error = $why; Temp = $temp }
+    }
 }
 
 # 디스크 작업 하나($script:io의 이름)를 화면 밖에서 하고 정한 시간까지만 기다린다. 응답이 없으면 IOException.
@@ -117,6 +149,37 @@ function Invoke-WtDataCall {
     catch [System.TimeoutException] {
         throw [System.IO.IOException]::new("${Where}가 응답하지 않습니다. 네트워크 연결이나 공유 폴더를 확인하세요.", $_.Exception)
     }
+}
+
+<#
+사용자가 받을 결과 파일 하나를 데이터 폴더가 아닌 곳에 새로 쓴다(예: 문서\작업계획서). 화면 밖에서 쓰고 끝나면 -OnDone을 부른다.
+  이름은 <Stem><번호><Extension>이고 번호는 -After와 폴더에 있는 같은 이름의 가장 큰 번호 중 큰 것 + 1이다. 폴더가 없으면 만든다.
+  있는 파일은 덮지 않는다($script:io.Output). 응답 없는 폴더는 $script:outputTimeoutMs까지만 기다린다.
+  -OnDone이 받는 것: Path · Number · Error(실패한 이유, 되면 빈 글) · Late(옮기는 중에 답이 끊겨 늦게 생길 수 있음) · Context
+  -WaitMs: 이만큼은 화면이 기다린다(로컬 폴더는 이 안에 끝나 중간 표시가 깜빡이지 않는다)
+돌려주는 작업은 Wait-WtWork로 기다릴 수 있다. 시작하지 못했으면 -OnDone을 바로 부르고 돌려주는 것이 없다.
+#>
+$script:outputTimeoutMs = 30000
+function Start-WtOutputFile {
+    param([Parameter(Mandatory)][string]$Folder, [Parameter(Mandatory)][string]$Stem, [Parameter(Mandatory)][string]$Extension, [long]$After = 0,
+        [Parameter(Mandatory)][byte[]]$Bytes, [Parameter(Mandatory)][scriptblock]$OnDone, $Context, [int]$WaitMs = 0)
+    $given = @{ OnDone = $OnDone; Context = $Context; Slow = "저장 폴더가 응답하지 않습니다. 네트워크 연결이나 공유 폴더를 확인하세요. ($Folder)" }
+    if (-not [System.IO.Path]::IsPathFullyQualified($Folder)) { Complete-WtOutputFile $given '' 0 "저장 폴더의 전체 경로가 아닙니다. ($Folder)"; return }
+    $key = Get-WtPathKey $Folder
+    if (Test-WtWorkStuck $key) { Complete-WtOutputFile $given '' 0 $given.Slow; return }
+    try {
+        Start-WtWork -Script $script:io.Output -ArgumentList @($Folder, $Stem, $Extension, $After, $Bytes) -Key $key -TimeoutMs $script:outputTimeoutMs -Context $given -WaitMs $WaitMs -OnDone {
+            param($w)
+            $result = $w.Result
+            if ($w.TimedOut) { Complete-WtOutputFile $w.Context '' 0 $w.Context.Slow ([bool]$w.Committed) }
+            elseif ($w.State -ne 'done' -or -not $result) { Complete-WtOutputFile $w.Context '' 0 $(if ($w.Error) { $w.Error } else { '파일을 쓰지 못했습니다.' }) }
+            elseif ($result.Error) { Complete-WtOutputFile $w.Context '' 0 "$($result.Error) (쓰다 만 임시 파일: $($result.Temp))" }
+            else { Complete-WtOutputFile $w.Context $result.Path $result.Number '' }
+        }
+    } catch { Complete-WtOutputFile $given '' 0 $_.Exception.Message }
+}
+function Complete-WtOutputFile($Given, [string]$Path, [long]$Number, [string]$Why, [bool]$Late = $false) {
+    [void](& $Given.OnDone ([pscustomobject]@{ Path = $Path; Number = $Number; Error = $Why; Late = $Late; Context = $Given.Context }))
 }
 
 # 진입 스크립트가 자기 위치를 알려 준다. 묶음 파일이든 원본 폴더든 같은 방식으로 쓴다.
@@ -903,7 +966,7 @@ function Import-WtLegacyCsv([string]$Folder, [string]$Name) {
     , $r.Rows
 }
 
-Export-ModuleMember -Function Get-WtConvertedStore, Invoke-WtReadAction, Get-WtReadValue, Set-WtAppRoot, Get-WtAppRoot, Get-WtDataRoot, Open-WtDataLock, Close-WtDataLock, Read-WtJsonFile, Write-WtJsonFile,
+Export-ModuleMember -Function Get-WtConvertedStore, Invoke-WtReadAction, Get-WtReadValue, Set-WtAppRoot, Get-WtAppRoot, Get-WtDataRoot, Open-WtDataLock, Close-WtDataLock, Start-WtOutputFile, Read-WtJsonFile, Write-WtJsonFile,
     Register-WtStorePreparation, Get-WtStorePreparation, Read-WtCacheFile, Write-WtCacheFile, Invoke-WtQueuedStoreWrite,
     Test-WtDataWriting, Get-WtDataWriteState, Get-WtDataWriteStatus, Get-WtDataUnsaved, Resume-WtDataWrites, Register-WtDataWriteHandler, Stop-WtDataWrites,
     Get-WtStorePath, Test-WtStore, Get-WtDataFolder, Get-WtStoreStamp, Read-WtStore, Get-WtStoreItems, Write-WtStore, Open-WtStore, Save-WtStore, New-WtId,

@@ -131,6 +131,62 @@ try { $lease = Open-WtDataLock; $lease.Dispose(); exit 0 } catch { exit 23 }
         Stop-WtWork $hung
     } finally { Remove-WtTestGate $gate }
 
+    # ---- 결과 파일(Start-WtOutputFile): 새 파일만 만들고 있는 파일은 덮지 않는다 ----
+    $out = Join-Path $test.Root '결과\작업계획서'
+    $outDone = [System.Collections.Generic.List[object]]::new()
+    $outEnd = { param($result) $outDone.Add($result) }.GetNewClosure()
+    $outBytes = { param([string]$Text) , [System.Text.Encoding]::UTF8.GetBytes($Text) }
+    $outWait = { param([int]$Count) $limit = [datetime]::UtcNow.AddSeconds(15); while ($outDone.Count -lt $Count -and [datetime]::UtcNow -lt $limit) { Update-WtWork; Start-Sleep -Milliseconds 10 } }
+    [void](Start-WtOutputFile -Folder $out -Stem '작업계획서_점검_20261204_v' -Extension '.docx' -Bytes (& $outBytes '하나') -Context 'a' -WaitMs 5000 -OnDone $outEnd)
+    $first = $outDone[0]
+    Assert-WtTest '결과 파일: 폴더가 없으면 만들고, 1번으로 다 쓴 뒤 임시 파일 없이 경로 · 번호를 알린다' ($first.Error -ceq '' -and $first.Number -eq 1 -and $first.Context -ceq 'a' -and $first.Path -ceq (Join-Path $out '작업계획서_점검_20261204_v1.docx') -and
+        [System.IO.File]::ReadAllText($first.Path) -ceq '하나' -and @(Get-ChildItem -LiteralPath $out -Force).Count -eq 1) "$($first.Error) $($first.Path)"
+    foreach ($name in '작업계획서_점검_20261204_v7.DOCX', '작업계획서_점검_20261204_v99.docx.bak', '작업계획서_점검_20261204_v12x.docx', '작업계획서_점검_20261204_v.docx', '작업계획서_다른_20261204_v50.docx') { [System.IO.File]::WriteAllText((Join-Path $out $name), '남의 것') }
+    [void][System.IO.Directory]::CreateDirectory((Join-Path $out '작업계획서_점검_20261204_v8.docx'))   # 같은 이름의 폴더도 덮지 않는다
+    $outDone.Clear()
+    [void](Start-WtOutputFile -Folder $out -Stem '작업계획서_점검_20261204_v' -Extension '.docx' -After 3 -Bytes (& $outBytes '둘') -WaitMs 5000 -OnDone $outEnd)
+    [void](Start-WtOutputFile -Folder $out -Stem '작업계획서_점검_20261204_v' -Extension '.docx' -After 20 -Bytes (& $outBytes '셋') -WaitMs 5000 -OnDone $outEnd)
+    $others = @(Get-ChildItem -LiteralPath $out -File -Force | Where-Object { $_.Name -notin '작업계획서_점검_20261204_v1.docx', '작업계획서_점검_20261204_v9.docx', '작업계획서_점검_20261204_v21.docx' } | ForEach-Object { [System.IO.File]::ReadAllText($_.FullName) } | Sort-Object -Unique)
+    Assert-WtTest '결과 파일: 번호는 폴더의 같은 이름과 이미 쓴 번호 중 큰 것 + 1이고(대소문자 무시, 닮은 이름은 아님), 있는 파일 · 폴더는 그대로다' (
+        ($outDone | ForEach-Object Number | Join-String -Separator ',') -ceq '9,21' -and ($others -join ',') -ceq '남의 것' -and [System.IO.File]::ReadAllText($first.Path) -ceq '하나') "$(($outDone | ForEach-Object { "$($_.Number) $($_.Error)" }) -join ' / ') $($others -join ',')"
+    # 같은 이름으로 여럿이 한꺼번에: 서로 덮지 않고 번호가 다 다르다
+    $race = Join-Path $test.Root '결과\동시'; $outDone.Clear()
+    foreach ($n in 1..12) { [void](Start-WtOutputFile -Folder $race -Stem 'x_v' -Extension '.docx' -Bytes (& $outBytes "글 $n") -Context $n -OnDone $outEnd) }
+    & $outWait 12
+    $raceTexts = @(foreach ($r in $outDone) { if (-not $r.Error) { "$($r.Context)=$([System.IO.File]::ReadAllText($r.Path) -ceq "글 $($r.Context)")" } })
+    Assert-WtTest '결과 파일: 같은 이름으로 한꺼번에 써도 번호가 겹치지 않고 서로 덮지 않는다' ($outDone.Count -eq 12 -and @($outDone | Where-Object Error).Count -eq 0 -and @($outDone | ForEach-Object Number | Sort-Object -Unique).Count -eq 12 -and
+        @($raceTexts | Where-Object { $_ -like '*=True' }).Count -eq 12 -and @(Get-ChildItem -LiteralPath $race -Force).Count -eq 12) "$(($outDone | ForEach-Object { "$($_.Number)$($_.Error)" }) -join ' ')"
+    # 쓰지 못함: 전체 경로가 아님 · 폴더 자리에 파일이 있음 · 이름이 너무 김(임시 파일까지 쓴 뒤 실패)
+    $outDone.Clear()
+    $blockFile = Join-Path $test.Root '막힘'; [System.IO.File]::WriteAllText($blockFile, '파일')
+    foreach ($case in @('상대\폴더', 'x_v'), @($blockFile, 'x_v'), @((Join-Path $blockFile '안'), 'x_v'), @($race, ('긴' * 260))) { [void](Start-WtOutputFile -Folder $case[0] -Stem $case[1] -Extension '.docx' -Bytes (& $outBytes 'z') -WaitMs 5000 -OnDone $outEnd) }
+    & $outWait 4
+    $leftTemp = @(Get-ChildItem -LiteralPath $race -Force -Filter '~*.tmp')
+    Assert-WtTest '결과 파일: 쓰지 못하면 예외 없이 이유를 알리고 있는 파일은 그대로이며, 쓰다 만 임시 파일은 이름을 알린다' ($outDone.Count -eq 4 -and @($outDone | Where-Object { -not $_.Error -or $_.Path }).Count -eq 0 -and $outDone[0].Error -like '저장 폴더의 전체 경로가 아닙니다*' -and
+        [System.IO.File]::ReadAllText($blockFile) -ceq '파일' -and @(Get-ChildItem -LiteralPath $race -Filter 'x_v*.docx').Count -eq 12 -and $leftTemp.Count -eq 1 -and $outDone[3].Error.Contains($leftTemp[0].Name)) "$(($outDone | ForEach-Object Error) -join ' / ')"
+    # 응답 없는 폴더: 화면은 기다리지 않고, 시간이 지나면 알리며, 늦게 답이 와도 파일이 생기지 않는다. 같은 곳에 남은 일이 있으면 바로 알린다
+    $hang = Join-Path $test.Root '결과\느림'; $outDone.Clear()
+    $realOutput = & $storage { $script:io.Output }
+    $gate = New-WtTestGate
+    try {
+        & $storage { param($real) $script:outputTimeoutMs = 300; $script:io.Output = "`$given = `$args; `$g = [AppDomain]::CurrentDomain.GetData('WtTestGate'); [void]`$g.Entered.Set(); [void]`$g.Gate.WaitOne(); & {`n$real`n} @given" } $realOutput
+        $watch = [System.Diagnostics.Stopwatch]::StartNew()
+        [void](Start-WtOutputFile -Folder $hang -Stem 'x_v' -Extension '.docx' -Bytes (& $outBytes '늦음') -OnDone $outEnd)
+        $startMs = $watch.ElapsedMilliseconds
+        [void]$gate.Entered.WaitOne(5000)
+        & $outWait 1
+        $slow = $outDone[0]
+        $watch.Restart(); [void](Start-WtOutputFile -Folder $hang -Stem 'x_v' -Extension '.docx' -Bytes (& $outBytes '또') -WaitMs 5000 -OnDone $outEnd); $againMs = $watch.ElapsedMilliseconds
+        Remove-WtTestGate $gate; $gate = $null
+        Start-Sleep -Milliseconds 300; Update-WtWork
+        $made = @(Get-ChildItem -LiteralPath $hang -Force -ErrorAction SilentlyContinue | Where-Object Name -like '*.docx').Count
+        Assert-WtTest "결과 파일: 응답 없는 폴더에서 화면은 기다리지 않고(${startMs}ms) 시간이 지나면 이유를 알리며, 같은 곳은 바로 알리고(${againMs}ms), 늦게 답이 와도 파일이 생기지 않는다" (
+            $startMs -lt 300 -and $slow.Error -like '저장 폴더가 응답하지 않습니다*' -and -not $slow.Late -and $outDone.Count -eq 2 -and $outDone[1].Error -like '저장 폴더가 응답하지 않습니다*' -and $againMs -lt 200 -and $made -eq 0) "$(($outDone | ForEach-Object Error) -join ' / ') · 만든 것 $made"
+    } finally {
+        Remove-WtTestGate $gate
+        & $storage { param($real) $script:io.Output = $real; $script:outputTimeoutMs = 30000 } $realOutput
+    }
+
     if (-not (Test-WtTestWpf)) { Write-Host 'SKIP 안정성 WPF/WinForms (Windows STA에서만)'; return }
 
     # ---- 저장하지 못한 내용이 있을 때 묻는 흐름 (가짜 탭) ----

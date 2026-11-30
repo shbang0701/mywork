@@ -30,7 +30,7 @@ function New-WtPlanSide([hashtable]$On) {
     $row = New-WtStack Horizontal
     $tabs.Child = $row
     $script:side = @{ Root = $root; Checks = $checks; Scroll = $scroll; List = $list; Outline = $outline; Line = $line; Tabs = @{}; Counts = @{}; On = $(if ($On) { $On } else { @{} })
-        Sign = ''; More = [System.Collections.Generic.HashSet[string]]::new(); Rows = [System.Collections.Generic.List[object]]::new(); Plan = $null; Numbers = $null; ReadOnly = $false; Items = @(); Press = $null; Drag = $null; Timer = $null; Filling = $false }
+        Sign = ''; More = [System.Collections.Generic.HashSet[string]]::new(); Rows = [System.Collections.Generic.List[object]]::new(); Builds = [System.Collections.Generic.List[object]]::new(); BuildKey = ''; BuildFound = @{}; Plan = $null; Numbers = $null; ReadOnly = $false; Items = @(); Press = $null; Drag = $null; Timer = $null; Filling = $false }
     foreach ($pair in @('checks', '확인'), @('steps', '단계')) {
         $tab = [System.Windows.Controls.RadioButton]::new(); Set-WtStyle $tab 'Plan.SideTab'
         $tab.GroupName = 'PlanSide'; $tab.Tag = $pair[0]
@@ -177,7 +177,7 @@ function Update-WtPlanChecks($Plan, [object[]]$Issues, $Counts, [datetime]$Today
     $focusAt = -1
     for ($i = 0; $i -lt $side.Rows.Count; $i++) { if ($side.Rows[$i].Button.IsKeyboardFocused -or ($side.Rows[$i].Allow -and $side.Rows[$i].Allow.IsKeyboardFocused)) { $focusAt = $i } }
     $inside = $side.Checks.IsKeyboardFocusWithin
-    $side.Checks.Children.Clear(); $side.Rows.Clear()
+    $side.Checks.Children.Clear(); $side.Rows.Clear(); $side.Builds.Clear()
     if (-not $Plan) { return }
 
     $date = ConvertFrom-WtDateText $Plan.date
@@ -217,20 +217,58 @@ function Update-WtPlanChecks($Plan, [object[]]$Issues, $Counts, [datetime]$Today
     if ($Plan.builds.Count) {
         Add-WtPlanCheckLine
         [void]$side.Checks.Children.Add((New-WtText '만든 파일' 'Plan.BuildTitle'))
-        foreach ($build in @($Plan.builds | Sort-Object { [long]$_.n } -Descending)) {
-            $box = [System.Windows.Controls.Border]::new(); Set-WtStyle $box 'Plan.BuildRow'; $box.ToolTip = [string]$build.path
-            $col = New-WtStack
-            $at = ConvertFrom-WtStamp $build.at
-            $day = $at.LocalDateTime.Date
-            $when = if ($day -eq $Today.Date) { '오늘' } elseif ($day.Year -eq $Today.Year) { $day.ToString('M월 d일', $script:ko) } else { $day.ToString('yyyy년 M월 d일', $script:ko) }
-            foreach ($x in (New-WtText "v$($build.n)" 'T.Body'), (New-WtText "$when $($at.LocalDateTime.ToString('HH:mm'))" 'T.CaptionMuted')) { [void]$col.Children.Add($x) }
-            $box.Child = $col
-            [void]$side.Checks.Children.Add($box)
-        }
+        foreach ($build in @($Plan.builds | Sort-Object { [long]$_.n } -Descending)) { Add-WtPlanBuildRow $build $Today }
     }
+    Test-WtPlanBuilds
     # 누른 단추 · 줄이 없어졌으면 남은 줄, 없으면 확인 탭에 포커스를 둔다
     if ($focusAt -ge 0 -and $side.Rows.Count) { [void]$side.Rows[[Math]::Min($focusAt, $side.Rows.Count - 1)].Button.Focus() }
     elseif ($inside) { [void]$side.Tabs['checks'].Focus() }
+}
+# 만든 파일 한 줄. 누르면 열고, 우클릭에 폴더에서 보기 · 경로 복사
+function Add-WtPlanBuildRow($Build, [datetime]$Today) {
+    $path = [string]$Build.path
+    $at = ConvertFrom-WtStamp $Build.at
+    $day = $at.LocalDateTime.Date
+    $when = if ($day -eq $Today.Date) { '오늘' } elseif ($day.Year -eq $Today.Year) { $day.ToString('M월 d일', $script:ko) } else { $day.ToString('yyyy년 M월 d일', $script:ko) }
+    $name = New-WtText "v$($Build.n)" 'T.Body'; $time = New-WtText "$when $($at.LocalDateTime.ToString('HH:mm'))" 'T.CaptionMuted'
+    $col = New-WtStack
+    foreach ($x in $name, $time) { [void]$col.Children.Add($x) }
+    $row = [System.Windows.Controls.Button]::new(); Set-WtStyle $row 'Plan.BuildRow'
+    $row.Content = $col; $row.Tag = $path
+    [System.Windows.Automation.AutomationProperties]::SetName($row, "$($name.Text) $($time.Text) 열기")
+    [System.Windows.Controls.ToolTipService]::SetShowOnDisabled($row, $true)
+    $row.Add_Click({ param($s, $e) Invoke-WtPlanSideOn 'File' @('open', [string]$s.Tag) })
+    $row.ContextMenu = New-WtHomePinContextMenu
+    [void]$row.ContextMenu.Items.Add((New-WtMenuItem '폴더에서 보기' { param($v) Invoke-WtPlanSideOn 'File' @('reveal', $v) } $path -Icon 0xE838))
+    [void]$row.ContextMenu.Items.Add((New-WtMenuItem '경로 복사' { param($v) Invoke-WtPlanSideOn 'File' @('copy', $v) } $path -Icon 0xE8C8))
+    [void]$script:side.Checks.Children.Add($row)
+    $script:side.Builds.Add(@{ Path = $path; Row = $row; Texts = @(@($name, 'B.Text.Primary'), @($time, 'B.Text.Tertiary')) })
+}
+# 파일이 있는지 화면 밖에서 본다. 만든 파일이 바뀌었을 때만, -Again이면 다시(탭에 들어올 때). 답이 없으면 누를 수 있게 둔다
+function Test-WtPlanBuilds([switch]$Again) {
+    $side = $script:side
+    if (-not $side) { return }
+    $paths = [string[]]@($side.Builds | ForEach-Object { $_.Path } | Select-Object -Unique)
+    $key = $paths -join '|'
+    Update-WtPlanBuildRows
+    if (-not $paths.Count -or ($side.BuildKey -ceq $key -and -not $Again)) { return }
+    $side.BuildKey = $key
+    try {
+        [void](Start-WtWork -Script { param($paths) $found = @{}; foreach ($path in $paths) { if ($WtCancel.Value) { break }; $found[$path] = [System.IO.File]::Exists($path) }; $found } -ArgumentList (, $paths) -TimeoutMs 5000 -Context $key -OnDone {
+                param($w)
+                if ($w.State -ne 'done' -or -not $w.Result -or $script:side.BuildKey -cne $w.Context) { return }
+                foreach ($path in $w.Result.Keys) { $script:side.BuildFound[$path] = $w.Result[$path] }
+                Update-WtPlanBuildRows
+            })
+    } catch { }   # 화면 밖 작업이 밀렸으면 누를 수 있게 둔다(열 때 알린다)
+}
+function Update-WtPlanBuildRows {
+    foreach ($build in $script:side.Builds) {
+        $gone = $script:side.BuildFound[$build.Path] -eq $false
+        $build.Row.IsEnabled = -not $gone
+        $build.Row.ToolTip = if ($gone) { "파일을 찾지 못했습니다. 옮기거나 지웠거나 연결되지 않은 폴더입니다.`n$($build.Path)" } else { $build.Path }
+        foreach ($text in $build.Texts) { Set-WtResource $text[0] Foreground $(if ($gone) { 'B.Text.Disabled' } else { $text[1] }) }
+    }
 }
 function Add-WtPlanIndexedRow($List, $One, [bool]$Allow) {
     Add-WtPlanCheckRow $One.Issue $One.Place $One.Text $Allow
@@ -372,4 +410,4 @@ function Step-WtPlanOutlineScroll([double]$Y) {
     Move-WtPlanOutlineDrag $Y
 }
 
-Export-ModuleMember -Function New-WtPlanSide, Update-WtPlanChecks, Update-WtPlanOutline, Set-WtPlanOutlineCurrent, Set-WtPlanOutlineFocus, Set-WtPlanSideTab, Hide-WtPlanSideOverlay, Format-WtPlanGap
+Export-ModuleMember -Function New-WtPlanSide, Test-WtPlanBuilds, Update-WtPlanChecks, Update-WtPlanOutline, Set-WtPlanOutlineCurrent, Set-WtPlanOutlineFocus, Set-WtPlanSideTab, Hide-WtPlanSideOverlay, Format-WtPlanGap

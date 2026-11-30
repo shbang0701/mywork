@@ -19,7 +19,7 @@ $ErrorActionPreference = 'Stop'
 Import-WtTestCore
 # 앱과 같은 순서(전체 경로 순). 다른 모듈은 부르지 않는다
 Import-Module (Join-Path (Split-Path $PSScriptRoot -Parent) 'Workflows.psm1') -Force -DisableNameChecking
-foreach ($file in 'Workplan', 'WorkplanData', 'WorkplanDoc', 'WorkplanSide') { Import-Module (Join-Path $PSScriptRoot "$file.psm1") -Force -DisableNameChecking }
+foreach ($file in 'Workplan', 'WorkplanData', 'WorkplanDoc', 'WorkplanDocx', 'WorkplanSide') { Import-Module (Join-Path $PSScriptRoot "$file.psm1") -Force -DisableNameChecking }
 $mod = Get-Module Workplan; $docMod = Get-Module WorkplanDoc; $sideMod = Get-Module WorkplanSide
 $today = [datetime]::new(2026, 11, 29)
 $at = '2026-11-28T09:00:00+09:00'
@@ -1739,6 +1739,145 @@ try {
     [void](Send-WtTestMenu $doc.Cells['b2c3/body'].Button)
     Assert-WtTest 'WPF 메뉴: 키보드로 연 문서 메뉴는 고른 칸 아래에 연다' ([string][System.Windows.Controls.ContextMenuService]::GetPlacement($doc.Paper) -ceq 'Bottom') ([System.Windows.Controls.ContextMenuService]::GetPlacement($doc.Paper))
     Assert-WtTest 'WPF 작업계획서: 쉬었다 닫기 · 합치기 · 메뉴를 돌리는 동안 뜻밖의 오류가 없었다' (-not (Get-WtTestMods).Count) ((Get-WtTestMods) -join '; ')
+
+    # ---- docx 만들기 ---------------------------------------------------------------------------------
+    # 파일은 임시 폴더에만 쓴다. 여는 것 · 클립보드 · 묻는 창은 바꿔 끼워 부른 것만 본다
+    Reset-WtTestRest
+    $docxRoot = $tests[$tests.Count - 1].Root; $docxOut = Join-Path $docxRoot 'docx 결과'
+    & $mod {
+        $script:testOpens = [System.Collections.Generic.List[string]]::new(); function script:Open-WtPath { param($Path, [switch]$Reveal, $NotFound) $script:testOpens.Add("$(if ($Reveal) { '보기' } else { '열기' }) $Path $($NotFound -like '찾을 수 없습니다*')") }
+        $script:testClip = ''; $script:realClipboard = $script:setClipboard; $script:setClipboard = { param($Text) $script:testClip = $Text }
+        $script:testChoice = 'cancel'; $script:testAsks = [System.Collections.Generic.List[string]]::new(); function script:Read-WtPlanDocxChoice { param($Title, $Lines) $script:testAsks.Add("$Title|$($Lines -join '|')"); $script:testChoice }
+    }
+    function Wait-WtTestDocx { $limit = [datetime]::UtcNow.AddSeconds(15); do { Sync-WtTestView 1; Update-WtWork; Start-Sleep -Milliseconds 5 } while ((& $mod { $script:making }) -and [datetime]::UtcNow -lt $limit); Sync-WtTestView 1 }
+    function Invoke-WtTestDocx { Invoke-WtTestClick (& $mod { $script:ui.Docx }); Wait-WtTestDocx }
+    function Get-WtTestDocxLook { & $mod { "$([int]$script:ui.Docx.IsEnabled)|$($script:ui.Docx.ToolTip)" } }
+    function Get-WtTestDocxFiles { @(Get-ChildItem -LiteralPath $docxOut -Force -ErrorAction SilentlyContinue | Sort-Object Name | ForEach-Object Name) -join ',' }
+    function Get-WtTestNoticeLook { & $mod { "$($script:ui.NoticeText.Text)|$($script:ui.Notice.Visibility)|$($script:ui.NoticeUndo.Visibility)|$($script:ui.NoticeOpen.Visibility)|$($script:ui.NoticeReveal.Visibility)" } }
+    function Get-WtTestBuilds($Id = $rest.id) { Wait-WtTestWrites; @((Get-WtTestSaved $Id).builds | ForEach-Object { "$($_.n):$([System.IO.Path]::GetFileName($_.path))" }) -join ',' }
+    function Reset-WtTestDocx { Reset-WtTestRest; Set-WtSetting 'workplan.outFolder' $docxOut; & $mod { Update-WtPlanDocx; $script:testAsks.Clear(); $script:testOpens.Clear(); $script:testChoice = 'cancel'; $script:testFail = $false } }
+    try {
+        # 누를 수 없는 이유
+        Reset-WtTestDocx; $doc = Get-WtTestDoc
+        $looks = @(Get-WtTestDocxLook)
+        [void](Open-WtTestCell 'date'); (Get-WtTestBox).Text = ''; Close-WtTestCell; Sync-WtTestView 1; $looks += Get-WtTestDocxLook
+        [void](Open-WtTestCell 'date'); (Get-WtTestBox).Text = '12/45'; Close-WtTestCell; Sync-WtTestView 1; $looks += Get-WtTestDocxLook
+        [void](Open-WtTestCell 'date'); (Get-WtTestBox).Text = '2026-12-04'; Close-WtTestCell; Sync-WtTestView 1; & $mod { Invoke-WtPlanCheck }; $looks += Get-WtTestDocxLook
+        & $mod { Invoke-WtPlanAct 'remove' 'a1b2'; Invoke-WtPlanCheck }; $looks += Get-WtTestDocxLook
+        $titleOnly = & $mod { $script:readOnly = $true; $script:problem = '새 버전'; Update-WtPlanDocx; $x = "$([int]$script:ui.Docx.IsEnabled)|$($script:ui.Docx.ToolTip)"; $script:readOnly = $false; $script:problem = ''; Update-WtPlanDocx; $x }
+        Assert-WtTest 'WPF docx: 작업 일자가 없거나 못 읽은 글이거나 없는 단계를 가리키거나 고칠 수 없으면 비활성이고 이유가 툴팁이다' (
+            ($looks -join ' / ') -ceq "1|저장 폴더: $docxOut / 0|작업 일자를 적으면 만들 수 있습니다. / 0|작업 일자를 날짜로 읽지 못했습니다. / 1|저장 폴더: $docxOut / 0|없는 단계를 가리키는 곳이 1곳 있습니다." -and $titleOnly -ceq '0|고칠 수 없는 계획서라 만들지 않습니다. (새 버전)' -and
+            (& $mod { [System.Windows.Controls.ToolTipService]::GetShowOnDisabled($script:ui.Docx) })) "$($looks -join ' / ') / $titleOnly"
+
+        # 만들기: 열린 칸의 글까지 저장한 것으로, 새 파일 하나, 두 번 눌러도 하나, 만든 파일에 적고 알린다. Word를 켜거나 열지 않는다
+        Reset-WtTestDocx; $doc = Get-WtTestDoc
+        [void](Open-WtTestCell 'reason'); (Get-WtTestBox).Text = '친 이유 {작업일8}'
+        $before = Get-WtTestPlan
+        Invoke-WtTestClick (& $mod { $script:ui.Docx }); Invoke-WtTestClick (& $mod { $script:ui.Docx }); Wait-WtTestDocx
+        $files = Get-WtTestDocxFiles; $notice = Get-WtTestNoticeLook; $builds = Get-WtTestBuilds
+        $stored = (Get-WtTestSaved $rest.id).fields.reason
+        $zip = [System.IO.Compression.ZipFile]::OpenRead((Join-Path $docxOut ($files -split ',')[0]))
+        try { $reader = [System.IO.StreamReader]::new($zip.GetEntry('word/document.xml').Open()); $inside = $reader.ReadToEnd(); $reader.Dispose() } finally { $zip.Dispose() }
+        $side1 = & $sideMod { "$($script:side.Builds.Count)|$($script:side.Builds[0].Texts[0][0].Text)|$($script:side.Builds[0].Row.IsEnabled)" }
+        $undoLeft = & $mod { $script:undo.Count }
+        $undone = & $mod { Invoke-WtPlanUndo $script:undo $script:redo }
+        $afterUndo = "$(Get-WtTestBuilds)|$((Get-WtTestPlan).fields.reason -ceq $before.fields.reason)"
+        $stem = "작업계획서_$($rest.title -replace ' ', '_')_20261204_v"
+        Assert-WtTest 'WPF docx: 열린 칸을 닫고 저장한 글로 새 파일 하나를 만들고(두 번 눌러도 하나), 만든 파일에 적고 알린다. 실행 취소로 기록이 빠지지 않는다' (
+            $files -ceq "${stem}1.docx" -and $builds -ceq "1:${stem}1.docx" -and $stored -ceq '친 이유 {작업일8}' -and $inside.Contains('>친 이유 </w:t>') -and $inside.Contains('>20261204</w:t>') -and $notice -ceq 'v1을 저장했습니다.|Visible|Collapsed|Visible|Visible' -and
+            $side1 -ceq '1|v1|True' -and $undoLeft -eq 1 -and $undone -and $afterUndo -ceq "1:${stem}1.docx|True" -and -not (& $mod { $script:testOpens.Count }) -and -not (Get-WtTestMods).Count) "$files / $builds / $stored / $notice / $side1 / $undoLeft $afterUndo / $((Get-WtTestMods) -join ';')"
+        # 다시 만들면 다음 번호, 알림의 열기 · 폴더에서 보기, 오른쪽 줄의 열기 · 메뉴
+        Invoke-WtTestDocx
+        $second = "$(Get-WtTestBuilds)|$((Get-WtTestNoticeLook).Split('|')[0])"
+        Invoke-WtTestClick (& $mod { $script:ui.NoticeOpen }); Invoke-WtTestClick (& $mod { $script:ui.NoticeReveal })
+        $rowsNow = & $sideMod { , $script:side.Builds.ToArray() }
+        Invoke-WtTestClick $rowsNow[1].Row
+        $menuHeads = @($rowsNow[1].Row.ContextMenu.Items | ForEach-Object { [string]$_.Header }) -join ','
+        foreach ($item in $rowsNow[1].Row.ContextMenu.Items) { $item.RaiseEvent([System.Windows.RoutedEventArgs]::new([System.Windows.Controls.MenuItem]::ClickEvent)) }
+        $opens = & $mod { $script:testOpens -join ' ; ' }; $clip = & $mod { $script:testClip }
+        $p1 = Join-Path $docxOut "${stem}1.docx"; $p2 = Join-Path $docxOut "${stem}2.docx"
+        Assert-WtTest 'WPF docx: 다음 번호로 만들고, 알림과 만든 파일 줄의 열기 · 폴더에서 보기 · 경로 복사가 그 파일로 간다' ($second -ceq "1:${stem}1.docx,2:${stem}2.docx|v2를 저장했습니다." -and $menuHeads -ceq '폴더에서 보기,경로 복사' -and
+            $opens -ceq "열기 $p2 True ; 보기 $p2 True ; 열기 $p1 True ; 보기 $p1 True" -and $clip -ceq $p1 -and $rowsNow[0].Texts[0][0].Text -ceq 'v2') "$second / $menuHeads / $opens / $clip"
+        # 없어진 파일은 비활성과 이유. 다시 있으면 풀린다
+        $moved = Join-Path $docxRoot '옮긴.docx'
+        [System.IO.File]::Move($p1, $moved)
+        & $sideMod { Test-WtPlanBuilds -Again }; $limit = [datetime]::UtcNow.AddSeconds(5); while ((& $sideMod { $script:side.Builds[1].Row.IsEnabled }) -and [datetime]::UtcNow -lt $limit) { Update-WtWork; Start-Sleep -Milliseconds 10 }
+        $gone = & $sideMod { "$($script:side.Builds[0].Row.IsEnabled)|$($script:side.Builds[1].Row.IsEnabled)|$($script:side.Builds[1].Row.ToolTip.Split([char]10)[0])|$([System.Windows.Controls.ToolTipService]::GetShowOnDisabled($script:side.Builds[1].Row))" }
+        [System.IO.File]::Move($moved, $p1)
+        & $sideMod { Test-WtPlanBuilds -Again }; $limit = [datetime]::UtcNow.AddSeconds(5); while (-not (& $sideMod { $script:side.Builds[1].Row.IsEnabled }) -and [datetime]::UtcNow -lt $limit) { Update-WtWork; Start-Sleep -Milliseconds 10 }
+        $back = & $sideMod { "$($script:side.Builds[1].Row.IsEnabled)" }
+        Assert-WtTest 'WPF docx: 만든 파일이 없어지면 그 줄만 비활성이고 이유가 툴팁이며, 다시 있으면 풀린다' ($gone -ceq 'True|False|파일을 찾지 못했습니다. 옮기거나 지웠거나 연결되지 않은 폴더입니다.|True' -and $back -ceq 'True') "$gone / $back"
+
+        # 묻는 창: 지난 날짜 · 다른 오류. 경고만 있으면 묻지 않는다
+        Reset-WtTestDocx; $doc = Get-WtTestDoc
+        Set-WtTestCell 'reason' '확인 [   ]'; & $mod { Invoke-WtPlanCheck }
+        $warn = & $mod { "$(@($script:issues | Where-Object Level -CEQ 'warning').Count)|$(@($script:issues | Where-Object Level -CEQ 'error').Count)" }
+        Invoke-WtTestDocx; $warn += "|$(& $mod { $script:testAsks.Count })|$(@((Get-WtTestSaved $rest.id).builds).Count)"
+        Set-WtTestCell 'impact' '2026-12-04 (월) 확인'; & $mod { Invoke-WtPlanCheck }
+        $countBefore = (Get-WtTestDocxFiles).Split(',').Count
+        Invoke-WtTestDocx; $asked = & $mod { $script:testAsks -join ' ; ' }; $canceled = (Get-WtTestDocxFiles).Split(',').Count -eq $countBefore
+        & $mod { $script:testAsks.Clear(); $script:testChoice = 'fix' }; Invoke-WtTestDocx; $fixCell = (Get-WtTestDoc).Edit.Cell.Key; $fixSelect = (Get-WtTestBox).SelectedText; Close-WtTestCell
+        & $mod { $script:testChoice = 'make' }; Invoke-WtTestDocx; $madeAnyway = (Get-WtTestDocxFiles).Split(',').Count -eq $countBefore + 1
+        Set-WtTestCell 'date' '2026-09-04'; & $mod { $script:testAsks.Clear(); $script:testChoice = 'fix' }
+        Invoke-WtTestDocx; $askedPast = & $mod { $script:testAsks -join ' ; ' }; $fixDate = (Get-WtTestDoc).Edit.Cell.Key; Close-WtTestCell
+        Assert-WtTest 'WPF docx: 오류가 남았거나 작업 일자가 지났으면(만든 적이 있어도) 묻고, 고치기는 첫 오류 자리, 이대로 만들기는 만들고, 취소는 만들지 않는다' (
+            $asked -ceq '오류가 1건 있습니다. 이대로 만들까요?|요일 1건' -and $canceled -and $fixCell -ceq 'impact' -and $fixSelect -ceq '(월)' -and $warn -ceq '1|0|0|1' -and $madeAnyway -and
+            $askedPast -ceq '작업 일자가 86일 지났습니다. 이대로 만들까요?|작업 일자 2026-09-04 (금), 오늘 2026-11-29 (일)|요일 1건' -and $fixDate -ceq 'date') "$warn / $asked / $canceled / $fixCell $fixSelect / $madeAnyway / $askedPast / $fixDate"
+        $dialog = & $mod { New-WtPlanDocxDialog '제목' @('첫 줄', '둘째 줄') }
+        $dialogLook = "$(@(Get-WtTestTexts $dialog.Window.Content) -join '|') / $(@($dialog.Buttons.Children | ForEach-Object { "$([string]$_.Content)$([int]$_.IsDefault)$([int]$_.IsCancel)" }) -join ' ')"
+        $dialog.Window.Close()
+        Assert-WtTest 'WPF docx 묻는 창: 제목 · 오류 줄 · 고치기(기본) · 이대로 만들기 · 취소(Esc)' ($dialogLook -ceq '제목|첫 줄|둘째 줄| / 고치기10 이대로 만들기00 취소01') $dialogLook
+
+        # 저장하지 못했으면 만들지 않는다 · 폴더에 쓰지 못함 · 만든 뒤 기록을 저장하지 못함
+        Reset-WtTestDocx; $count = (Get-WtTestDocxFiles).Split(',').Count
+        Set-WtTestCell 'reason' '저장 안 될 글'
+        & $mod { $script:testFail = $true; $script:dirty = $true }; Invoke-WtTestDocx
+        $notSaved = "$((Get-WtTestNoticeLook).Split('|')[0])|$((Get-WtTestDocxFiles).Split(',').Count -eq $count)|$(& $mod { $null -eq $script:making })"
+        & $mod { $script:testFail = $false; [void](Save-WtPlanNow) }
+        $blockFile = Join-Path $docxRoot 'docx 막힘'; [System.IO.File]::WriteAllText($blockFile, '파일')
+        Set-WtSetting 'workplan.outFolder' $blockFile; Invoke-WtTestDocx
+        $noFolder = "$((Get-WtTestNoticeLook).Split('|')[0])"; $noBuild = Get-WtTestBuilds
+        Set-WtSetting 'workplan.outFolder' $docxOut
+        & $mod { $script:realDone = ${function:Complete-WtPlanDocx}; function script:Complete-WtPlanDocx { param($Result) $script:testFail = $true; & $script:realDone $Result } }
+        try { Invoke-WtTestDocx } finally { & $mod { Set-Item function:script:Complete-WtPlanDocx $script:realDone } }
+        $lost = "$(Get-WtTestNoticeLook)|$(Get-WtTestStatus)"; $lostPath = & $mod { $script:notice.Path }; $lostBuilds = Get-WtTestBuilds
+        & $mod { $script:testFail = $false; [void](Save-WtPlanNow) }; $laterBuilds = Get-WtTestBuilds
+        $lostName = [System.IO.Path]::GetFileName($lostPath)
+        Assert-WtTest 'WPF docx: 계획서를 저장하지 못했으면 만들지 않고, 폴더에 쓰지 못하면 이유를, 파일만 저장됐으면 파일 이름을 알리며 기록은 다음 저장에 남는다' (
+            $notSaved -ceq '계획서를 저장하지 못해 docx를 만들지 않았습니다.|True|True' -and $noFolder -like 'docx를 만들지 못했습니다. *' -and $noBuild -ceq '' -and
+            $lost -ceq "파일은 저장했지만 계획서에 적지 못했습니다: $lostName|Visible|Collapsed|Visible|Visible|저장하지 못했습니다" -and (Test-Path -LiteralPath $lostPath) -and $lostBuilds -ceq '' -and $laterBuilds -like "*:$lostName") "$notSaved / $noFolder / $noBuild / $lost / $lostBuilds / $laterBuilds"
+
+        # 느린 폴더: 그동안 글을 치고 다른 계획서로 옮겨도 되고, 또 눌러도 하나이며, 만든 계획서에 적는다
+        Reset-WtTestDocx
+        $storage = Get-Module Storage
+        $realOutput = & $storage { $script:io.Output }
+        $gate = New-WtTestGate
+        try {
+            & $storage { param($real) $script:io.Output = "`$given = `$args; `$g = [AppDomain]::CurrentDomain.GetData('WtTestGate'); [void]`$g.Entered.Set(); [void]`$g.Gate.WaitOne(); & {`n$real`n} @given" } $realOutput
+            Invoke-WtTestClick (& $mod { $script:ui.Docx })
+            $limit = [datetime]::UtcNow.AddSeconds(5); while (-not $gate.Entered.WaitOne(0) -and [datetime]::UtcNow -lt $limit) { Sync-WtTestView 1; Start-Sleep -Milliseconds 5 }
+            $waiting = "$((Get-WtTestNoticeLook).Split('|')[0])|$(& $mod { $null -ne $script:making.Work })|$(& $mod { $script:ui.Docx.IsEnabled })"
+            Invoke-WtTestClick (& $mod { $script:ui.Docx })
+            [void](Open-WtTestCell 'impact'); (Get-WtTestBox).Text = '기다리며 친 글'
+            & $mod { param($id) Open-WtPlanItem $id } $other.id; Sync-WtTestView 1
+            [void]$gate.Gate.Set(); Wait-WtTestDocx
+            $moved = "$((Get-WtTestNoticeLook).Split('|')[0])|$(& $mod { $script:planId -ceq $args[0] } $other.id)|$((Get-WtTestSaved $rest.id).fields.impact)|$(@((Get-WtTestSaved $rest.id).builds).Count)|$(@((Get-WtTestSaved $other.id).builds).Count)"
+        } finally { Remove-WtTestGate $gate; & $storage { param($real) $script:io.Output = $real } $realOutput }
+        Assert-WtTest 'WPF docx: 느린 폴더에서도 글을 치고 다른 계획서로 옮길 수 있고, 또 눌러도 하나이며, 만든 계획서에 적는다' ($waiting -ceq 'docx를 만드는 중…|True|True' -and $moved -like "「$($rest.title)」 v*저장했습니다.|True|기다리며 친 글|1|0") "$waiting / $moved"
+        # 만드는 사이 계획서를 지웠다 · 끝내기
+        Reset-WtTestDocx
+        & $mod { $script:realDone = ${function:Complete-WtPlanDocx}; function script:Complete-WtPlanDocx { param($Result) Remove-WtPlanItem $script:planId; & $script:realDone $Result } }
+        try { Invoke-WtTestDocx } finally { & $mod { Set-Item function:script:Complete-WtPlanDocx $script:realDone } }
+        $deleted = (Get-WtTestNoticeLook).Split('|')[0]
+        Reset-WtTestDocx
+        Invoke-WtTestClick (& $mod { $script:ui.Docx }); & $mod { Stop-WtPlan }; Wait-WtTestWrites
+        $atExit = "$(& $mod { $null -eq $script:making })|$(@((Get-WtTestSaved $rest.id).builds).Count)"
+        Assert-WtTest 'WPF docx: 만드는 사이 계획서를 지웠으면 파일 이름을 알리고, 만들다 끝내면 마저 써서 적는다' ($deleted -like '파일은 저장했지만 계획서에 적지 못했습니다: *.docx' -and $atExit -ceq 'True|1') "$deleted / $atExit"
+        Assert-WtTest 'WPF docx: 임시 파일이 남지 않고 뜻밖의 오류가 없었다' (-not @(Get-ChildItem -LiteralPath $docxOut -Force -Filter '~*').Count -and -not (Get-WtTestMods).Count) ((Get-WtTestMods) -join ';')
+    } finally {
+        & $mod { $script:setClipboard = $script:realClipboard }
+        Set-WtSetting 'workplan.outFolder' ''
+    }
 } finally {
     foreach ($k in $hosts) { if ($k.Source) { $k.Source.RootVisual = $null; $k.Source.Dispose() } }
     if ($uiMod) { & $uiMod { if ($script:realMods) { Set-Item function:script:Get-WtKeyModifiers $script:realMods } } }
