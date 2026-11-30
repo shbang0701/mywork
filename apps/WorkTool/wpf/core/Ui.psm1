@@ -3737,7 +3737,7 @@ function Open-WtButtonMenu($Button, [switch]$Right) {
 ↓ ↓ Enter가 엉뚱한 것(삭제)을 누른다. 마우스가 실제로 움직이거나 누를 때까지 메뉴가 마우스를 보지 않게 한다. 마우스로 연 메뉴는 그대로다.
 모든 메뉴의 열림을 한 곳(형식 처리기)에서 받는다. 입력 칸의 기본 메뉴도 들어가고, 메뉴를 만들고 여는 쪽은 할 일이 없다
 #>
-$script:menuGuard = $null   # @{ Menu; Parts(마우스를 보지 않게 한 것: 메뉴 · 하위 메뉴의 펼침); At(마우스 자리); Timer }
+$script:menuGuard = $null   # @{ Menu; Parts(마우스를 보지 않게 한 것: 메뉴의 안쪽 · 하위 메뉴의 펼침); At(마우스 자리); Timer }
 function Register-WtMenuGuard {
     # 형식 처리기는 프로세스에 한 번만 달 수 있다. 모듈을 다시 불러오면 할 일만 새 모듈 것으로 바꾼다
     $added = [AppDomain]::CurrentDomain.GetData('WtMenuGuard')
@@ -3752,7 +3752,13 @@ function Register-WtMenuGuard {
 function Invoke-WtMenuGuard([string]$What, $Source, $EventInfo) {
     $byKeyboard = [System.Windows.Input.InputManager]::Current.MostRecentInputDevice -is [System.Windows.Input.KeyboardDevice]
     switch ($What) {
-        'open' { Stop-WtMenuGuard; if ($byKeyboard) { Add-WtMenuGuard $Source $Source } }
+        'open' {
+            # 메뉴 안쪽만 막는다. 메뉴 자신은 마우스를 잡고 있어, 막으면 WPF가 잡기를 놓고 메뉴를 바로 닫는다
+            Stop-WtMenuGuard
+            if (-not $byKeyboard) { return }
+            [void]$Source.ApplyTemplate()
+            if ([System.Windows.Media.VisualTreeHelper]::GetChildrenCount($Source)) { Add-WtMenuGuard $Source ([System.Windows.Media.VisualTreeHelper]::GetChild($Source, 0)) }
+        }
         'close' { if ($script:menuGuard -and [object]::ReferenceEquals($script:menuGuard.Menu, $Source)) { Stop-WtMenuGuard } }
         'sub' {
             if (-not $byKeyboard -or -not [object]::ReferenceEquals($Source, $EventInfo.OriginalSource)) { return }
