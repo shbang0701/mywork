@@ -178,6 +178,9 @@ if (`$Mode -eq 'own') { Exit-WtOwnProcess -ScriptPath `$PSCommandPath -ExitCode 
         Assert-Wt '저장 통로: 화면 밖 직렬화는 쓰기 전부터 보유하며 아직 저장됨이 아니다' (
             $enteredQueue -and (Get-WtDataWriteStatus $queuePath).State -eq 'writing' -and (Read-WtStore queue-sample).items[0].title -eq '직렬화 밖' -and
             [IO.File]::ReadAllText($queuePath) -notmatch '직렬화 밖')
+        $waitError = ''
+        try { Wait-WtTestWrites 50 } catch { $waitError = $_.Exception.Message }
+        Assert-Wt '검사 도구: 저장이 시간 안에 끝나지 않으면 옛 파일을 읽지 않고 멈춘다' ($waitError -like '검사: 저장 통로가*')
         $scopeError = $null
         try { Invoke-WtQueuedStoreWrite -Action { Write-WtJsonFile (Get-WtStorePath 'queue-config') @{ schema = 1; values = @{ choice = 'x' } }; throw '대기 범위 검사' } } catch { $scopeError = $_.Exception.Message }
         Assert-Wt '저장 통로: 대기 생략 범위가 실패해도 기본 대기는 복구하고 완성된 JSON은 보유한다' (
