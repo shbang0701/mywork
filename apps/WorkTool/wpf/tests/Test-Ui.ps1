@@ -744,6 +744,13 @@ try {
             & $closeMenu $subMenu; $subKey += ' ' + (& $show)
             & $setDevice $mouse; & $openMenu $subMenu; & $openSub $head; $subMouse = & $show
         } finally { $subSource.Dispose() }
+        $global:uiFillCalls = [System.Collections.Generic.List[object]]::new()
+        $lazy = New-WtSubmenuItem '넣기' -Fill { param($v) $global:uiFillCalls.Add($v); foreach ($n in 1..3) { New-WtMenuItem "$v $n" { } }; New-WtSubmenuItem '더' } -Value '값'
+        $lazyBefore = "$($lazy.Items.Count)|$($global:uiFillCalls.Count)|$($lazy.HasItems)"
+        $raiseSub = { param($item) $item.RaiseEvent([System.Windows.RoutedEventArgs]::new([System.Windows.Controls.MenuItem]::SubmenuOpenedEvent)) }
+        & $raiseSub $lazy; & $raiseSub $lazy; & $raiseSub $lazy.Items[3]
+        $lazyLook = "$lazyBefore / $($lazy.Items.Count)|$($global:uiFillCalls -join ',')|$($lazy.Items[0].Header)"
+        Assert-WtTest '하위 메뉴: -Fill은 펼칠 때마다 항목을 새로 만들고, 만들 때와 그 안의 하위 메뉴를 펼칠 때는 부르지 않는다' ($lazyLook -ceq '1|0|True / 4|값,값|값 1') $lazyLook
         Assert-WtTest '하위 메뉴: 키보드로 펼치면 마우스가 움직일 때까지 그 펼침도 마우스를 보지 않고, 마우스로 펼치면 그대로' ($subKey -ceq '000 111 101 111' -and $subMouse -ceq '111') "$subKey / $subMouse"
         Assert-WtTest '메뉴: 켜 둔 지킴이가 남지 않는다' (& $uiModule { $null -eq $script:menuGuard })
     } finally {

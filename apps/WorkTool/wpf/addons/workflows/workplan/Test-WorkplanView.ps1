@@ -572,9 +572,9 @@ try {
     }
     $m1 = & $menuText 'b2c3/body' @{ Line = 1; Offset = 0; Kind = 'blank'; Start = 21; Length = 5 }
     $m1Text = @($m1.Items | ForEach-Object { if ($_ -is [System.Windows.Controls.MenuItem]) { "$($_.Header)$(if (-not $_.IsEnabled) { '(끔)' })" } else { '-' } }) -join ','
-    $m2 = & $menuText 'reason' $null
-    Assert-WtTest 'WPF 단계 우클릭: 명령 ↔ 글 · 빈칸 ↔ 현장 빈칸 ─ 위 · 아래에 추가 ─ 위로 · 아래로 · 구간 ─ 삭제, 할 것이 없는 칸은 메뉴가 없다' (
-        $m1Text -ceq '명령으로,현장 빈칸으로,-,위에 단계 추가,아래에 단계 추가,-,위로,아래로(끔),구간,-,삭제' -and -not $m2.Items.Count) $m1Text
+    $m2 = & $menuText 'title' $null
+    Assert-WtTest 'WPF 단계 우클릭: 명령 ↔ 글 · 빈칸 ↔ 현장 빈칸 ─ 위 · 아래에 추가 ─ 위로 · 아래로 · 구간 ─ 넣기 ─ 삭제, 할 것이 없는 칸은 메뉴가 없다' (
+        $m1Text -ceq '명령으로,현장 빈칸으로,-,위에 단계 추가,아래에 단계 추가,-,위로,아래로(끔),구간,-,넣기,-,삭제' -and -not $m2.Items.Count) $m1Text
     $raw = (Get-WtTestPlan).steps[2].lines[0].text
     & $mod { param($r) Invoke-WtPlanAct 'blank' @{ Key = 'b2c3/body'; Line = 1; Start = $r.IndexOf('['); Length = 5; To = '{현장}' } } $raw
     $blank1 = (Get-WtTestSaved $main.id).steps[2].lines[0].text
@@ -597,7 +597,7 @@ try {
     Close-WtTestCell
     $line = (Get-WtTestSaved $main.id).steps[1].lines
     Assert-WtTest 'WPF 고치는 칸의 우클릭: 명령으로는 열린 글을 건드리지 않고 저장에만 남고, 현장 빈칸으로는 그 빈칸을 바꾼다' (
-        $boxMenu -match '^명령으로1,글로0,현장 빈칸으로1,빈칸으로0,잘라내기0,복사0,붙여넣기\d,모두 선택1$' -and $openText -ceq "패치 적용`r`n한글 줄 [   ]`r`nls -l" -and $line[0].text -ceq '한글 줄 {현장}' -and $null -eq $line[1].PSObject.Properties['command']) "$boxMenu / $($line[0].text)"
+        $boxMenu -match '^넣기1,명령으로1,글로0,현장 빈칸으로1,빈칸으로0,잘라내기0,복사0,붙여넣기\d,모두 선택1$' -and $openText -ceq "패치 적용`r`n한글 줄 [   ]`r`nls -l" -and $line[0].text -ceq '한글 줄 {현장}' -and $null -eq $line[1].PSObject.Properties['command']) "$boxMenu / $($line[0].text)"
     # 칸 밖의 키: 번호 칸에서 Alt+아래 · Delete, 그 줄의 칸에서 Alt+위, F2
     [void]$doc.Rows['a1b2'].No.Focus()
     $altKey = & $docMod { param($s) Invoke-WtPlanDocKey ([System.Windows.Input.Key]::Down) $null ([System.Windows.Input.ModifierKeys]::Alt) $s } $doc.Rows['a1b2'].No; Sync-WtTestView 1
@@ -2220,6 +2220,59 @@ try {
     Assert-WtTest 'WPF 찾기: 오류 · 빈칸과 겹쳐도 찾은 자리가 보이고 글은 그대로, 맞붙은 자리는 하나로 칠하며, 아직 그리지 않은 단계로도 간다' (
         $bothLook -ceq '[월)]_,[ 뒤]_' -and $badRuns -ceq '(' -and $blankRuns -ceq 'SRV-02 정지 <text>1단계<step> 뒤<text>[  <blank> ]<blank> 확<text>인 SRV-02<text>' -and $dotLook -clike '*RV-02 백업,ssh SRV-02,백업본 확인,cp a, SRV-02' -and $farLook -ceq '1/1|True|s059|True' -and $lazyLook -ceq 'True||0|줄 3|[SRV-99]_' -and $farNow -ceq '[SRV-99]_') "$lazyLook / $farNow / $bothLook / $badRuns / $blankRuns / $dotLook / $farLook"
     [void](& $findMod { Close-WtPlanFind })
+    # ---- 빈 칸의 예시 글자 · 넣기 · 구간 단추 ---------------------------------------------------------------
+    Reset-WtTestRest; $doc = Get-WtTestDoc
+    Set-WtTestCell 'time' ''; Set-WtTestCell 'a1b2/time' ''; Set-WtTestCell 'date' ''
+    $hintOf = { param($key) [void](Open-WtTestCell $key); $h = (Get-WtTestDoc).Edit.Root.FindName('Hint'); "$($h.Text):$($h.IsVisible):$($h.HorizontalAlignment)" }
+    $hints = "$(& $hintOf 'time')|"; Add-WtTestTyping '1'; Sync-WtTestView 1; $hints += "$((Get-WtTestDoc).Edit.Root.FindName('Hint').IsVisible)|"; (Get-WtTestBox).Text = ''; Sync-WtTestView 1; $hints += "$((Get-WtTestDoc).Edit.Root.FindName('Hint').IsVisible)|"; Close-WtTestCell
+    $hints += "$(& $hintOf 'a1b2/time')|"; Close-WtTestCell; $hints += "$(& $hintOf 'date')|"; Close-WtTestCell; $hints += "$(& $hintOf 'owner')"; Close-WtTestCell
+    $hintLeft = "$((Get-WtTestPlan).fields.time)|$((Get-WtTestPlan).steps[0].time)|$(Get-WtTestCellText 'time')|$(Get-WtTestCellText 'a1b2/time')"
+    $hintDocx = Copy-WtItem (Get-WtTestPlan); $hintDocx.date = '2026-12-04'
+    $hintZip = [System.IO.Compression.ZipArchive]::new([System.IO.MemoryStream]::new((ConvertTo-WtWorkplanDocx $hintDocx)))
+    $hintXml = [System.IO.StreamReader]::new($hintZip.GetEntry('word/document.xml').Open()).ReadToEnd(); $hintZip.Dispose()
+    Assert-WtTest 'WPF 예시 글자: 작업 일자 · 작업 시간 · 예정 구간을 고치는 중에 비었을 때만 보이고, 저장 · 보는 칸 · docx에 들어가지 않는다' (
+        $hints -ceq '예: 18:00 시작:True:Stretch|False|True|예: 18:00, 10분:True:Center|예: 2026-12-04:True:Stretch|:False:Stretch' -and $hintLeft -ceq '|||' -and -not $hintXml.Contains('예:')) "$hints / $hintLeft"
+    # 넣기: 열린 칸의 우클릭 메뉴 · 보는 칸의 우클릭 메뉴. @ 메뉴와 같은 항목과 동작
+    Reset-WtTestRest; $doc = Get-WtTestDoc
+    $insertOf = {
+        param($menu)
+        $sub = @($menu.Items | Where-Object { $_ -is [System.Windows.Controls.MenuItem] -and $_.Header -ceq '넣기' })[0]
+        if ($sub) { $sub.RaiseEvent([System.Windows.RoutedEventArgs]::new([System.Windows.Controls.MenuItem]::SubmenuOpenedEvent)); $sub }
+    }
+    $labels = { param($sub) (@($sub.Items | ForEach-Object { if ($_ -is [System.Windows.Controls.MenuItem]) { "$($_.Header)=$($_.InputGestureText)" } else { '-' } }) -join ',') }
+    $pickItem = { param($sub, $head) $entry = @($sub.Items | Where-Object { $_ -is [System.Windows.Controls.MenuItem] -and $_.Header -ceq $head })[0]; $entry.RaiseEvent([System.Windows.RoutedEventArgs]::new([System.Windows.Controls.MenuItem]::ClickEvent)); Sync-WtTestView 1 }
+    [void](Open-WtTestCell 'impact'); (Get-WtTestBox).Text = '이상 시 @'; (Get-WtTestBox).CaretIndex = 6; Add-WtTestTyping ''; & $docMod { Update-WtPlanSuggest $script:doc.Edit -Typed }
+    $atItems = & $docMod { Get-WtPlanSuggestItems $script:doc.Edit '' }; $atLabels = @($atItems | ForEach-Object { $(if ($_.Line) { '-,' }) + "$($_.Label)=$($_.Note)" }) -join ','
+    & $docMod { Hide-WtPlanSuggest $script:doc.Edit }
+    (Get-WtTestBox).Text = '이상 시 여기 확인'; (Get-WtTestBox).Select(5, 2)
+    & $docMod { Update-WtPlanBoxMenu $script:doc.Edit }; $sub = & $insertOf (Get-WtTestDoc).Edit.Menu; $subLabels = & $labels $sub
+    $firstStep = [string]@($sub.Items)[0].Header
+    & $pickItem $sub $firstStep; $inserted = "$((Get-WtTestBox).Text)|$((Get-WtTestBox).CaretIndex)|$((Get-WtTestBox).IsKeyboardFocused)"
+    [void](Get-WtTestBox).Undo(); $inserted += "|$((Get-WtTestBox).Text)"
+    # 커서가 빈칸 · 자리표 안이거나 그 일부를 골랐으면 그것 대신(쪼개지 않는다), 끝에 붙은 커서면 그 자리
+    $inToken = foreach ($case in @('앞 [    ] 뒤', 4, 0), @('앞 {작업일} 뒤', 4, 0), @('앞 {작업일} 뒤', 3, 2), @('앞 {작업일} 뒤', 2, 0), @('앞 {작업일} 뒤', 7, 0)) {
+        (Get-WtTestBox).Text = $case[0]; (Get-WtTestBox).Select($case[1], $case[2])
+        & $pickItem (& $insertOf (Get-WtTestDoc).Edit.Menu) '현장에서 적을 빈칸'; (Get-WtTestBox).Text
+    }
+    Close-WtTestCell -Cancel
+    [void](Open-WtTestCell 'title'); & $docMod { Update-WtPlanBoxMenu $script:doc.Edit }; $noInsert = $null -eq (& $insertOf (Get-WtTestDoc).Edit.Menu); Close-WtTestCell -Cancel
+    $viewMenu = { param($key, $hit) $m = [System.Windows.Controls.ContextMenu]::new(); $c = (Get-WtTestDoc).Cells[$key]; & $docMod { param($menu, $cell, $h) Add-WtPlanMenuItems $menu $cell $h ([string]$cell.Step) } $m $c $hit; $m }
+    Set-WtTestCell 'reason' '앞 뒤'; Set-WtTestCell 'impact' '[   ]'
+    $m1 = & $viewMenu 'reason' @{ Line = 0; Offset = 2; Kind = 'text'; Start = 0; Length = 3; Over = $true }; & $pickItem (& $insertOf $m1) '작업 일자, 파일 이름용'; $viewLook = "$((Get-WtTestDoc).Edit.Cell.Key)|$((Get-WtTestBox).Text)"; Close-WtTestCell; $viewLook += "|$((Get-WtTestPlan).fields.reason)"
+    $m2 = & $viewMenu 'impact' $null; & $pickItem (& $insertOf $m2) '현장에서 적을 빈칸'; Close-WtTestCell; $viewLook += "|$((Get-WtTestPlan).fields.impact)"
+    $m3 = & $viewMenu 'b2c3/body' $null; $ownStep = -not (& $labels (& $insertOf $m3)).Contains('=2단계'); & $pickItem (& $insertOf $m3) $firstStep; Close-WtTestCell; $viewLook += "|$(@((Get-WtTestPlan).steps[1].lines)[-1].text)"
+    $m4 = & $viewMenu 'a1b2/who' $null; $noInsert = $noInsert -and $null -eq (& $insertOf $m4)
+    Assert-WtTest 'WPF 넣기: 열린 칸 · 보는 칸의 우클릭에 @ 메뉴와 같은 항목이 있고, 커서 자리(고른 글 · 빈칸뿐인 칸은 그 대신)에 넣으며, 자리표를 쓰지 않는 칸에는 없다' (
+        $subLabels -ceq $atLabels -and $subLabels.Contains('-,작업 일자=') -and $inserted -ceq '이상 시 {1단계} 확인|10|True|이상 시 여기 확인' -and $noInsert -and $ownStep -and
+        ($inToken -join '|') -ceq '앞 {현장} 뒤|앞 {현장} 뒤|앞 {현장} 뒤|앞 {현장}{작업일} 뒤|앞 {작업일}{현장} 뒤' -and
+        $viewLook -ceq 'reason|앞 {작업일8}뒤|앞 {작업일8}뒤|{현장}|비정상 시 {단계:a1b2} 복구{단계:a1b2}') "$subLabels // $atLabels // $inserted // $noInsert $ownStep // $($inToken -join '|') // $viewLook"
+    # 구간: 올리거나 포커스를 주면 펼침 표시가 보이고 자리 폭은 그대로다
+    Reset-WtTestRest; $doc = Get-WtTestDoc; $phase = $doc.Rows['a1b2'].Phase; Sync-WtTestView
+    $glyph = $phase.Template.FindName('Chevron', $phase)
+    $phaseLook = "$($glyph.Visibility)|"; $phaseWidth = $phase.ActualWidth; [void]$phase.Focus(); Sync-WtTestView 1
+    $phaseLook += "$($glyph.Visibility)|$([Math]::Abs($phase.ActualWidth - $phaseWidth) -lt 0.1)|$($glyph.Text -ceq [string][char]0xE70D)|$($glyph.TranslatePoint([System.Windows.Point]::new($glyph.ActualWidth, 0), $doc.Rows['a1b2'].Root).X -le 52.5)"
+    [void]$doc.Cells['title'].Button.Focus(); Sync-WtTestView 1; $phaseLook += "|$($glyph.Visibility)"
+    Assert-WtTest 'WPF 구간: 포커스를 주면(올림도) 펼침 표시가 단계 칸 안에 보이고 자리 폭은 그대로다' ($phaseLook -ceq 'Hidden|Visible|True|True|True|Hidden') $phaseLook
     Assert-WtTest 'WPF 작업계획서: 찾아 바꾸기를 돌리는 동안 뜻밖의 오류가 없었다' (-not (Get-WtTestMods).Count) ((Get-WtTestMods) -join '; ')
 } finally {
     foreach ($k in $hosts) { if ($k.Source) { $k.Source.RootVisual = $null; $k.Source.Dispose() } }

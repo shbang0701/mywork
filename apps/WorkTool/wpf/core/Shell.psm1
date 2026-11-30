@@ -201,7 +201,7 @@ function Invoke-WtShellKey($KeyArgs) {
     if ($key -eq 'F1') { Select-WtPage '_help'; $KeyArgs.Handled = $true; return }
     if ($ctrl -and $key -eq 'OemComma') { Select-WtPage '_settings'; $KeyArgs.Handled = $true; return }
     if ($ctrl -and [int]$key -ge [int][System.Windows.Input.Key]::D1 -and [int]$key -le [int][System.Windows.Input.Key]::D9) {
-        $ids = @(Get-WtAddon | ForEach-Object { $_.Id })
+        $ids = @(Get-WtNavOrder)
         $idx = [int]$key - [int][System.Windows.Input.Key]::D1
         if ($idx -lt $ids.Count) { Select-WtPage $ids[$idx] }
         $KeyArgs.Handled = $true
@@ -336,6 +336,9 @@ function Get-WtNavGroups {
     $groups.ToArray()
 }
 
+# 켜진 탭의 Id를 보이는 메뉴의 차례로(Ctrl+1~9 · 툴팁)
+function Get-WtNavOrder { foreach ($group in @(Get-WtNavGroups)) { foreach ($addon in $group.Items) { [string]$addon.Id } } }
+
 function Update-WtNav {
     $panel = $script:ui.NavPanel
     $panel.Children.Clear()
@@ -371,6 +374,7 @@ function Update-WtNav {
 # 한 출처가 실패해도 다른 배지·상태 항목은 계속 계산한다.
 function Update-WtNavBadges {
     Invoke-WtReadAction {
+        $order = @(Get-WtNavOrder)
         foreach ($item in $script:navButtons.Values) {
             if (-not $item.Addon -or -not $item.IconDot) { continue }
             $value = $null
@@ -388,7 +392,9 @@ function Update-WtNavBadges {
                 } catch { $value = $null; $state = '' }
             }
             $item.Value = $value
-            Set-WtNavToolTip $item.Button $(if ($state) { "$($item.Addon.Title) · $state" } else { $item.Addon.Title })
+            # 단축키 번호는 보이는 메뉴의 차례다(꺼진 탭이 있으면 당겨진다). 아홉 번째까지
+            $number = [array]::IndexOf([object[]]$order, [string]$item.Addon.Id) + 1
+            Set-WtNavToolTip $item.Button "$($item.Addon.Title)$(if ($state) { " · $state" })$(if ($number -ge 1 -and $number -le 9) { " (Ctrl+$number)" })"
             # 화면 읽기 이름은 탭 이름 그대로 두고(매크로 · 보조 기술이 늘 같은 이름으로 찾게), 상태는 도움말 글로 준다
             [System.Windows.Automation.AutomationProperties]::SetName($item.Button, [string]$item.Addon.Title)
             [System.Windows.Automation.AutomationProperties]::SetHelpText($item.Button, [string]$state)

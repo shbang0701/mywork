@@ -1923,7 +1923,7 @@ pie
                 $badgeOk = $badge['shell-count'].Value -ceq '7' -and $badge['shell-dot'].Value -ceq 'dot' -and
                     $null -eq $badge['shell-late'].Value -and $null -eq $badge['shell-error'].Value -and
                     $badge['shell-count'].IconDot.Visibility -eq 'Collapsed' -and $badge['shell-dot'].IconDot.Visibility -eq 'Visible' -and
-                    $badge['shell-count'].Button.ToolTip.Content -ceq '수 · 남은 일 7' -and $badge['shell-dot'].Button.ToolTip.Content -ceq '점 · 가짜 점' -and
+                    $badge['shell-count'].Button.ToolTip.Content -ceq '수 · 남은 일 7 (Ctrl+1)' -and $badge['shell-dot'].Button.ToolTip.Content -ceq '점 · 가짜 점 (Ctrl+3)' -and (@(Get-WtNavOrder) -join ',') -ceq 'shell-count,shell-late,shell-dot,shell-error' -and $badge['shell-late'].Button.ToolTip.Content -ceq '뒤 (Ctrl+2)' -and
                     [System.Windows.Automation.AutomationProperties]::GetName($badge['shell-count'].Button) -ceq '수' -and
                     [System.Windows.Automation.AutomationProperties]::GetHelpText($badge['shell-count'].Button) -ceq '남은 일 7'
                 Select-WtPage 'shell-error'
@@ -1934,7 +1934,7 @@ pie
                 Set-WtSetting 'nav.collapsed' $true
                 Update-WtNavBadges
                 $collapsedNav = $script:ui.NavBorder.Width -eq 48 -and -not $script:ui.ContainsKey('CollapseButton') -and
-                    -not $script:ui.ContainsKey('FooterPanel') -and $badge['shell-count'].Button.ToolTip.Content -ceq '수 · 남은 일 7' -and
+                    -not $script:ui.ContainsKey('FooterPanel') -and $badge['shell-count'].Button.ToolTip.Content -ceq '수 · 남은 일 7 (Ctrl+1)' -and
                     $script:navGroups.Count -eq 1 -and $script:navGroups[0].Width -eq 24 -and $script:navGroups[0].Height -eq 1
                 Set-WtSetting 'nav.collapsed' $false
                 $expandedNav = $script:ui.NavBorder.Width -eq 48 -and $script:ui.HelpButton.Width -eq 40 -and $script:ui.HelpButton.Height -eq 32 -and
@@ -2097,7 +2097,7 @@ pie
                     [Windows.Automation.AutomationProperties]::GetAutomationId($left.Children[1]) -ceq 'Status-status-main-next' -and
                     [Windows.Automation.AutomationProperties]::GetName($left.Children[1]) -ceq '다음 항목' -and
                     $left.Children[1].ToolTip -ceq '전체 설명' -and $right.Children[0].Content.FindName('Text').Text -ceq '남은 일 3' -and $right.Children[1].Content.FindName('Text').Text -ceq '뒤 항목'
-                $active = $script:navButtons['status-main'].IconDot.Visibility -eq 'Visible' -and $script:navButtons['status-main'].Button.ToolTip.Content -ceq '진행 · 2개' -and
+                $active = $script:navButtons['status-main'].IconDot.Visibility -eq 'Visible' -and $script:navButtons['status-main'].Button.ToolTip.Content -ceq '진행 · 2개 (Ctrl+1)' -and
                     $script:navButtons['status-main'].IconDot.Fill.Color -eq $script:window.FindResource('B.Accent').Color
                 $surface=$script:window.Content
                 $surface.Measure([Windows.Size]::new(400,300)); $surface.Arrange([Windows.Rect]::new(0,0,400,300)); $surface.UpdateLayout()
@@ -2145,11 +2145,14 @@ pie
                 $opened=$script:current -ceq 'status-main' -and $script:statusOpened.View -ceq 'today'
                 $script:navButtons['status-main'].Addon.Badge = { 0 }
                 Update-WtNavBadges
-                $zero = $script:navButtons['status-main'].IconDot.Visibility -eq 'Collapsed' -and $script:navButtons['status-main'].Button.ToolTip.Content -ceq '진행'
+                $zero = $script:navButtons['status-main'].IconDot.Visibility -eq 'Collapsed' -and $script:navButtons['status-main'].Button.ToolTip.Content -ceq '진행 (Ctrl+1)' -and $script:navButtons['status-last'].Button.ToolTip.Content -ceq '마지막 (Ctrl+2)'
                 Set-WtSetting 'addons.disabled' @('status-main','status-fail')
                 Update-WtNav
-                $removed=$script:ui.StatusLeft.Children.Count -eq 0 -and $script:ui.StatusRight.Children.Count -eq 1 -and $script:navGroups.Count -eq 0
-                @{ Registered=$registered; Active=$active; Narrow=$narrow; Opened=$opened; Zero=$zero; Removed=$removed; Wide=$wide; Icons=$icons; Uia=$uia; TipRight=$tipRight }
+                $removed=$script:ui.StatusLeft.Children.Count -eq 0 -and $script:ui.StatusRight.Children.Count -eq 1 -and $script:navGroups.Count -eq 0 -and $script:navButtons['status-last'].Button.ToolTip.Content -ceq '마지막 (Ctrl+1)'
+                foreach ($n in 1..9) { Register-WtAddon -Id "status-n$n" -Title "탭 $n" -Group '앞' -Order (40 + $n) -NewView { } }
+                Update-WtNav
+                $tenth=$script:navButtons['status-n8'].Button.ToolTip.Content -ceq '탭 8 (Ctrl+9)' -and $script:navButtons['status-n9'].Button.ToolTip.Content -ceq '탭 9'
+                @{ Registered=$registered; Active=$active; Narrow=$narrow; Opened=$opened; Zero=$zero; Removed=$removed; Tenth=$tenth; Wide=$wide; Icons=$icons; Uia=$uia; TipRight=$tipRight }
             } finally {
                 & (Get-Module Addons) { param($items) $script:addons.Clear(); foreach($item in $items){$script:addons.Add($item)} } $beforeAddons
                 $script:ui=$before.Ui; $script:window=$before.Window; $script:views=$before.Views; $script:current=$before.Current; $script:navButtons=$before.Buttons; $script:navGroups=$before.Groups
@@ -2159,6 +2162,7 @@ pie
         Assert-Wt '상태 줄: 등록 순서·UIA·글·툴팁·실패한 탭과 잘못된 항목 격리' $statusChecks.Registered
         Assert-Wt '상태 줄: 높이 24·전체 폭·좁으면 왼쪽부터 줄임·누르면 등록 탭에 인자 전달' ($statusChecks.Narrow -and $statusChecks.Opened)
         Assert-Wt '메뉴 배지: 진행 점·강조색·0이면 이름만·탭을 끄면 항목과 빈 묶음 구분선 제거' ($statusChecks.Active -and $statusChecks.Zero -and $statusChecks.Removed)
+        Assert-Wt '메뉴 툴팁: 이름 · 상태 (Ctrl+번호), 열 번째부터는 번호 없음' $statusChecks.Tenth
         Assert-Wt '상태 줄 폭: 넓으면 왼쪽 글자의 실제 폭이 원래 글자 폭과 같다' $statusChecks.Wide
         Assert-Wt '상태 줄 아이콘: 등록 코드·12·간격 4·왼쪽 48·오른쪽 12' $statusChecks.Icons
         Assert-Wt '상태 줄 UIA: 자동화 제공자 트리에서 StatusBar ID·ControlType 찾기' $statusChecks.Uia
