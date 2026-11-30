@@ -19,8 +19,8 @@ $ErrorActionPreference = 'Stop'
 Import-WtTestCore
 # 앱과 같은 순서(전체 경로 순). 다른 모듈은 부르지 않는다
 Import-Module (Join-Path (Split-Path $PSScriptRoot -Parent) 'Workflows.psm1') -Force -DisableNameChecking
-foreach ($file in 'Workplan', 'WorkplanData', 'WorkplanDoc', 'WorkplanDocx', 'WorkplanSide') { Import-Module (Join-Path $PSScriptRoot "$file.psm1") -Force -DisableNameChecking }
-$mod = Get-Module Workplan; $docMod = Get-Module WorkplanDoc; $sideMod = Get-Module WorkplanSide
+foreach ($file in 'Workplan', 'WorkplanData', 'WorkplanDoc', 'WorkplanDocx', 'WorkplanFind', 'WorkplanSide') { Import-Module (Join-Path $PSScriptRoot "$file.psm1") -Force -DisableNameChecking }
+$mod = Get-Module Workplan; $docMod = Get-Module WorkplanDoc; $sideMod = Get-Module WorkplanSide; $findMod = Get-Module WorkplanFind
 $today = [datetime]::new(2026, 11, 29)
 $at = '2026-11-28T09:00:00+09:00'
 $tests = [System.Collections.Generic.List[object]]::new()
@@ -124,8 +124,8 @@ try {
         $script:testMenus = 0; function script:Open-WtButtonMenu { param($Button) $script:testMenus++ } } $today
     $uiMod = Get-Module Ui
     & $uiMod { $script:realMods = (Get-Item function:Get-WtKeyModifiers).ScriptBlock; $script:testMods = [System.Windows.Input.ModifierKeys]::None; function script:Get-WtKeyModifiers { $script:testMods } }
-    foreach ($m in $docMod, $sideMod, $mod) { & $m { $script:testMods = [System.Windows.Input.ModifierKeys]::None; function script:Get-WtKeyModifiers { $script:testMods } } }
-    function Set-WtTestMods([string]$Mods = 'None') { $value = [Enum]::Parse([System.Windows.Input.ModifierKeys], $Mods); foreach ($m in $docMod, $sideMod, $mod) { & $m { param($v) $script:testMods = $v } $value } }
+    foreach ($m in $docMod, $sideMod, $findMod, (Get-Module Workflows), $mod) { & $m { $script:testMods = [System.Windows.Input.ModifierKeys]::None; function script:Get-WtKeyModifiers { $script:testMods } } }
+    function Set-WtTestMods([string]$Mods = 'None') { $value = [Enum]::Parse([System.Windows.Input.ModifierKeys], $Mods); foreach ($m in $docMod, $sideMod, $findMod, (Get-Module Workflows), $mod) { & $m { param($v) $script:testMods = $v } $value } }
 
     function Sync-WtTestView([int]$Pass = 2) {
         $k = $hosts[$hosts.Count - 1]
@@ -2087,6 +2087,140 @@ try {
         $spareLook -ceq '1|True|0|False|False|True' -and $spareUsed -ceq 'True|0|True|False|True' -and $spareNext -ceq '1|True|||True' -and $spareTab -ceq 'True|b2c3/who|작업 담당|False|5|1|작업 담당덧|작업 담당|False' -and
         $spareEsc -ceq 'True|작업 담당|앞 칸' -and ($quick -join ' ') -ceq 'title:True author:True date:True reason:True a1b2/body:True' -and $spareEnd -ceq '1|0' -and ($reach -join '') -ceq 'FalseFalseFalseFalse') "$spareLook / $spareUsed / $spareNext / $spareTab / $spareEsc / $($quick -join ' ') / $spareEnd / $($reach -join '')"
     Assert-WtTest 'WPF 작업계획서: 실사용 베타에서 나온 것을 돌리는 동안 뜻밖의 오류가 없었다' (-not (Get-WtTestMods).Count) ((Get-WtTestMods) -join '; ')
+
+    # ---- 찾아 바꾸기 ------------------------------------------------------------------------------------
+    Reset-WtTestRest
+    $findMod = Get-Module WorkplanFind
+    function Get-WtTestFind { & $findMod { $script:find } }
+    function Wait-WtTestFind { & $findMod { Complete-WtPlanFindTyping }; Sync-WtTestView 1 }
+    function Set-WtTestQuery([string]$Text) { (Get-WtTestFind).Query.Text = $Text; Wait-WtTestFind }
+    # 칠한 조각: 칸마다 글(지금 자리는 [ ]로)
+    function Get-WtTestFound([string]$Key) {
+        $doc2 = Get-WtTestDoc; $content = $doc2.Cells[$Key].Button.Content
+        (@(foreach ($b in @(if ($content -is [System.Windows.Controls.TextBlock]) { $content } else { $content.Children })) {
+                    foreach ($r in $b.Inlines) {
+                        if ($r -isnot [System.Windows.Documents.Run]) { continue }
+                        if ([object]::ReferenceEquals($r.Style, (& $docMod { $script:styles['Plan.Run.FoundNow'] }))) { "[$($r.Text)]$(if ($r.TextDecorations.Count) { '_' })" }
+                        elseif ([object]::ReferenceEquals($r.Style, (& $docMod { $script:styles['Plan.Run.Found'] }))) { $r.Text }
+                    }
+                }) -join ',')
+    }
+    $findSteps = @(
+        (New-WtTestStep 'f1a1' '작업' 'SRV-02 백업' @('ssh SRV-02', '백업본 확인', 'cp a{작업일8} SRV-02') '18:00'),
+        (New-WtTestStep 'f2b2' '작업' '서비스 정지' @('SRV-02 정지 {단계:f1a1} 뒤', '[   ] 확인 SRV-02') '' 'SRV-02 담당'))
+    $findSteps[0].lines[1] | Add-Member command $true
+    $findPlan = New-WtTestPlan 'SRV-02 교체' '2026-12-04' $findSteps
+    $findPlan.fields.target = "SRV-02 / 10.0.0.20`nsrv-02-mgmt"; $findPlan.fields.criteria = 'SRV-02 미기동'
+    $findOther = New-WtTestPlan '다른 SRV-02' '2026-12-05' @((New-WtTestStep 'e1a1' '작업' 'x' @('SRV-02')))
+    function Reset-WtTestFind([int]$Width = 1180, [int]$Height = 760) {
+        [void](& $findMod { Close-WtPlanFind })
+        foreach ($name in 'case', 'regex') { Set-WtSetting "workplan.find.$name" $false }
+        Edit-WtTestFile { param($items) Copy-WtItem $findPlan; Copy-WtItem $findOther }
+        [void](Open-WtTestView $Width $Height)
+        & $mod { $script:loaded = $false; $script:planId = ''; $script:plan = $null; $script:held = @{}; Update-WtPlanView }
+        Sync-WtTestView
+        & $mod { param($id) Open-WtPlanItem $id } $findPlan.id
+        Sync-WtTestView
+    }
+    $ctrlKey = { param($key) & $mod { param($k) Invoke-WtPlanKey ([System.Windows.Input.Key]$k) ([System.Windows.Input.ModifierKeys]::Control) } $key }
+    Reset-WtTestFind; $doc = Get-WtTestDoc
+    # 열기: 열린 칸을 닫아 저장하고, 고른 글로 그 칸부터 찾는다
+    [void](Open-WtTestCell 'f1a1/body'); (Get-WtTestBox).Text = (Get-WtTestBox).Text.Replace('백업본', '백업본 파일'); (Get-WtTestBox).Select((Get-WtTestBox).Text.IndexOf('SRV-02'), 6)
+    [void](Send-WtTestKey 'F' 'Control'); Sync-WtTestView 1
+    $f = Get-WtTestFind
+    $opened = "$($null -eq (Get-WtTestDoc).Edit)|$($f.Bar.Visibility)|$($f.ReplaceRow.Visibility)|$($f.Query.IsKeyboardFocused)|$($f.Query.Text)|$($f.Count.Text)|$(@((Get-WtTestSaved $findPlan.id).steps[0].lines)[1].text)"
+    $marks = "$(Get-WtTestFound 'title')|$(Get-WtTestFound 'target')|$(Get-WtTestFound 'f1a1/body')|$(Get-WtTestFound 'f2b2/body')|$(Get-WtTestFound 'f2b2/who')|$(Get-WtTestFound 'criteria')"
+    Assert-WtTest 'WPF 찾기: Ctrl+F로 열린 칸을 닫아 저장하고 고른 글로 그 칸부터 찾으며, 모두 옅게 · 지금 자리는 밑줄까지 칠한다' (
+        $opened -ceq 'True|Visible|Collapsed|True|SRV-02|4/10|백업본 파일 확인' -and $marks -ceq 'SRV-02|SRV-02,srv-02|[SRV-02]_,SRV-02,SRV-02|SRV-02,SRV-02|SRV-02|SRV-02') "$opened / $marks"
+    # 다음 · 이전 · 처음으로 돌기. 칸은 열지 않는다
+    $walk = @(); foreach ($key in 'Return', 'Return', 'Return') { [void](Send-WtTestKey $key); $walk += $f.Count.Text }
+    [void](Send-WtTestKey 'Return' 'Shift'); $walk += $f.Count.Text
+    foreach ($i in 1..4) { [void](Send-WtTestKey 'F3') }; $walk += $f.Count.Text
+    [void](Send-WtTestKey 'F3'); $walk += $f.Count.Text; [void](Send-WtTestKey 'F3' 'Shift'); $walk += $f.Count.Text
+    $walked = "$(Get-WtTestFound 'criteria')|$($null -eq (Get-WtTestDoc).Edit)|$($f.Query.IsKeyboardFocused)"
+    Assert-WtTest 'WPF 찾기: Enter · Shift+Enter · F3으로 문서 순서대로 다음 · 이전, 끝이면 처음으로 돌며 칸은 열지 않고 포커스는 찾기 칸에 있다' (($walk -join ' ') -ceq '5/10 6/10 7/10 6/10 10/10 1/10 10/10' -and $walked -ceq '[SRV-02]_|True|True') "$($walk -join ' ') / $walked"
+    # 치는 동안: 멈춘 뒤 마지막 글로 찾는다. 빈 글 · 없는 글 · 틀린 식
+    $f.Query.Text = '없'; $f.Query.Text = 'SRV-0'; $pendingCount = "$($f.Count.Text)$(Get-WtTestFound 'criteria')"; Wait-WtTestFind; $typedCount = $f.Count.Text
+    Set-WtTestQuery '없는 글'; $noneLook = "$($f.Count.Text)|$($f.One.IsEnabled)|$($f.All.ToolTip)|$(Get-WtTestFound 'title')"
+    Set-WtTestQuery ''; $emptyLook = "$($f.Count.Text)|$($f.All.IsEnabled)"
+    $f.Regex.IsChecked = $true; Set-WtTestQuery '('; $badLook = "$($f.Count.Text)|$($f.Count.ToolTip)|$([System.Windows.Controls.Validation]::GetHasError($f.Query))|$($f.All.ToolTip)"
+    Set-WtTestQuery '10\.0\.0\.\d+'; $regexLook = "$($f.Count.Text)|$([System.Windows.Controls.Validation]::GetHasError($f.Query))|$(Get-WtTestFound 'target')"
+    $f.Regex.IsChecked = $false; Set-WtTestQuery 'srv-02'; $f.Case.IsChecked = $true; Sync-WtTestView 1; $caseLook = "$($f.Count.Text)|$(Get-WtSetting 'workplan.find.case')|$(Get-WtSetting 'memo.find.case')"
+    $null = Send-WtTestKey 'C' 'Alt'; Sync-WtTestView 1; $caseLook += "|$($f.Case.IsChecked)|$($f.Count.Text)"
+    Assert-WtTest 'WPF 찾기: 멈춘 뒤 찾고, 없는 글 · 빈 글 · 틀린 식은 이유와 함께 바꾸기를 끄며, 정규식 · 대소문자 구분을 기억한다(메모와 따로)' (
+        $pendingCount -ceq '10/10[SRV-02]_' -and $typedCount -ceq '10/10' -and $noneLook -ceq '0개|False|찾은 것이 없습니다.|' -and $emptyLook -ceq '|False' -and
+        $badLook -ceq '식 오류|닫는 괄호 )가 모자랍니다.|True|찾기 식을 고치면 바꿀 수 있습니다.' -and $regexLook -clike '*/1|False|*10.0.0.20*' -and $caseLook -ceq '1/1|True||False|3/10') "$pendingCount $typedCount / $noneLook / $emptyLook / $badLook / $regexLook / $caseLook"
+    # 바꾸기: 하나씩, 모두. 한 번의 실행 취소, 명령 표시가 남고 자리표는 그대로, 확인이 다시 돈다
+    Reset-WtTestFind; $doc = Get-WtTestDoc; $f = Get-WtTestFind
+    $null = & $ctrlKey 'H'; $rowLook = "$($f.ReplaceRow.Visibility)|$($f.Query.IsKeyboardFocused)"
+    Set-WtTestQuery 'SRV-02'; $f.Replace.Text = 'SRV-020'
+    $before = (Get-WtTestPlan); $undoBefore = & $mod { $script:undo.Count }
+    Invoke-WtTestClick $f.One; Sync-WtTestView 1; $oneLook = "$((Get-WtTestPlan).title)|$($f.Count.Text)|$(Get-WtTestFound 'target')"
+    Invoke-WtTestClick $f.One; Sync-WtTestView 1; $oneLook += "|$((Get-WtTestPlan).fields.target.Replace("`n", '/'))|$($f.Count.Text)"
+    Invoke-WtTestClick $f.All; Sync-WtTestView 1; Wait-WtTestRest
+    $all = Get-WtTestPlan; $saved = Get-WtTestSaved $findPlan.id
+    $allLook = "$($f.Count.Text)|$(& $mod { $script:ui.NoticeText.Text })|$(& $mod { $script:ui.NoticeUndo.IsVisible })|$((& $mod { $script:undo.Count }) - $undoBefore)|$(@($all.steps[0].lines | ForEach-Object text) -join '/')|$($all.steps[0].lines[1].command)|$(@($all.steps[1].lines | ForEach-Object text) -join '/')|$($all.steps[1].who)|$($saved.fields.criteria)"
+    Invoke-WtTestUndo; Sync-WtTestView 1; $undone = "$((Get-WtTestPlan).fields.criteria)|$((Get-WtTestPlan).title)|$($f.Count.Text)"
+    Invoke-WtTestUndo; Invoke-WtTestUndo; Sync-WtTestView 1; $undone += "|$((Get-WtTestPlan).title)|$((Get-WtTestPlan).fields.target.Replace("`n", '/'))"
+    Assert-WtTest 'WPF 바꾸기: 하나씩 바꾸고 다음으로, 모두 바꾸기는 남은 것을 한 번의 실행 취소로 바꾸며(찾을 글을 품어도 끝남) 명령 표시 · 자리표가 남고 저장된다' (
+        $rowLook -ceq 'Visible|True' -and $oneLook -ceq 'SRV-020 교체|2/10|[SRV-02]_,srv-02|SRV-020 / 10.0.0.20/srv-02-mgmt|3/10' -and
+        $allLook -ceq '10개 바꿈|10곳을 바꿨습니다.|True|3|ssh SRV-0200/백업본 확인/cp a{작업일8} SRV-0200|True|SRV-0200 정지 {단계:f1a1} 뒤/[   ] 확인 SRV-0200|SRV-0200 담당|SRV-0200 미기동'.Replace('0200', '020') -and
+        $undone -ceq 'SRV-02 미기동|SRV-020 교체|10개|SRV-02 교체|SRV-02 / 10.0.0.20/srv-02-mgmt') "$rowLook / $oneLook / $allLook / $undone"
+    # 알림 줄의 실행 취소로도 한 번에. 자리표가 되는 곳은 두고 알린다. 빈 글로 바꾸기(지우기)
+    Reset-WtTestFind; $f = Get-WtTestFind; $null = & $ctrlKey 'H'; Set-WtTestQuery '10.0.0.20'; $f.Replace.Text = '10.0.0.30'; Invoke-WtTestClick $f.All; Sync-WtTestView 1
+    $noticeAll = (Get-WtTestPlan).fields.target.Replace("`n", '/'); & $mod { Undo-WtPlanNotice }; Sync-WtTestView 1; $noticeAll += "|$((Get-WtTestPlan).fields.target.Replace("`n", '/'))"
+    Set-WtTestQuery '미기동'; $f.Replace.Text = '{작업일}'; Invoke-WtTestClick $f.All; Sync-WtTestView 1; $skipLook = "$((Get-WtTestPlan).fields.criteria)|$(& $mod { $script:ui.NoticeText.Text })|$(& $mod { $script:ui.NoticeUndo.Visibility })"
+    Invoke-WtTestClick $f.One; Invoke-WtTestClick $f.One; Sync-WtTestView 1; $skipLook += "|$(& $mod { $script:ui.NoticeText.Text })"
+    Set-WtTestQuery ' 미기동'; $f.Replace.Text = ''; Invoke-WtTestClick $f.All; Sync-WtTestView 1; $cutLook = (Get-WtTestPlan).fields.criteria
+    $f.Regex.IsChecked = $true; Set-WtTestQuery '(SRV)-(\d+)'; $f.Replace.Text = '\2-$1'; Invoke-WtTestClick $f.One; Sync-WtTestView 1; $groupLook = (Get-WtTestPlan).title
+    Assert-WtTest 'WPF 바꾸기: 알림 줄의 실행 취소, 자리표가 되는 곳은 두고 알림, 지우기, 정규식 그룹($1 · \1)' (
+        $noticeAll -ceq 'SRV-02 / 10.0.0.30/srv-02-mgmt|SRV-02 / 10.0.0.20/srv-02-mgmt' -and $skipLook -ceq 'SRV-02 미기동|0곳을 바꿨습니다. 자리표가 되거나 깨지는 1곳은 그대로 두었습니다.|Collapsed|바꾸면 자리표가 되거나 깨져서 그대로 두었습니다.' -and
+        $cutLook -ceq 'SRV-02' -and $groupLook -ceq '02-SRV 교체') "$noticeAll / $skipLook / $cutLook / $groupLook"
+    # 계획서를 바꿔 열거나 고치거나 다른 곳에서 바뀌면 다시 찾는다
+    Reset-WtTestFind; $doc = Get-WtTestDoc; $f = Get-WtTestFind; $null = & $ctrlKey 'F'; Set-WtTestQuery 'SRV-02'; Move-WtPlanFind; $again = @($f.Count.Text)
+    Set-WtTestCell 'reason' 'SRV-02 SRV-02'; Sync-WtTestView 1; $again += $f.Count.Text
+    & $mod { param($id) Open-WtPlanItem $id } $findOther.id; Sync-WtTestView 1; $again += "$($f.Count.Text):$(Get-WtTestFound 'title'):$(Get-WtTestFound 'e1a1/body')"
+    & $mod { param($id) Open-WtPlanItem $id } $findPlan.id; Sync-WtTestView 1; $again += $f.Count.Text
+    Edit-WtTestFile { param($items) foreach ($item in $items) { if ($item.id -ceq $findPlan.id) { $item.fields.vendor = 'SRV-02'; $item.rev = [int]$item.rev + 1; $item.updated = '2026-11-29T23:00:00+09:00' }; $item } }
+    & $mod { Update-WtPlanView }; Sync-WtTestView; $again += "$($f.Count.Text):$(Get-WtTestFound 'vendor')"
+    & $mod { param($id) Remove-WtPlanItem $id } $findPlan.id; & $mod { param($id) Remove-WtPlanItem $id } $findOther.id; Sync-WtTestView 1; $again += "$($f.Bar.Visibility)"
+    Assert-WtTest 'WPF 찾기: 고치거나, 다른 계획서를 열거나, 다른 곳에서 바뀌면 다시 세고 칠하며, 계획서가 없으면 닫힌다' (($again -join ' ') -ceq '2/10 2/12 2개:SRV-02:SRV-02 12개 13개:SRV-02 Collapsed') ($again -join ' ')
+    # 읽기 전용 · 저장하지 못한 계획서 · 닫기와 포커스 · 더 보기 · 글 칸 안의 Ctrl+H
+    Reset-WtTestFind; $doc = Get-WtTestDoc; $f = Get-WtTestFind; $null = & $ctrlKey 'H'; Set-WtTestQuery 'SRV-02'
+    & $mod { $script:readOnly = $true }; & $findMod { Show-WtPlanFind }; $f.Replace.Text = 'x'; $lockLook = "$($f.Count.Text)|$($f.All.IsEnabled)|$($f.One.ToolTip)"; & $findMod { Invoke-WtPlanReplace -All }; $lockLook += "|$((Get-WtTestPlan).title)"; & $mod { $script:readOnly = $false }; & $findMod { Show-WtPlanFind }
+    [void](Send-WtTestKey 'F3'); [void](Send-WtTestKey 'F3'); $null = Send-WtTestKey 'Escape'; Sync-WtTestView 1
+    $closeLook = "$($f.Bar.Visibility)|$($doc.Cells['target'].Button.IsKeyboardFocused)|$(Get-WtTestFound 'title')|$($null -eq (Get-WtTestDoc).Edit)"
+    $null = Send-WtTestKey 'F3'; Sync-WtTestView 1; $closeLook += "|$($f.Bar.Visibility)|$($f.Count.Text)"
+    [void](& $findMod { Close-WtPlanFind })
+    [void](Open-WtTestCell 'f2b2/who'); $null = Send-WtTestKey 'H' 'Control'; Sync-WtTestView 1; $boxLook = "$($f.ReplaceRow.Visibility)|$($null -eq (Get-WtTestDoc).Edit)|$((Get-WtTestPlan).steps[1].who)|$($f.Count.Text)"
+    $menu = [System.Windows.Controls.ContextMenu]::new(); & $mod { param($m) Update-WtPlanMoreMenu $m } $menu
+    $menuLook = (@($menu.Items | Select-Object -First 5 | ForEach-Object { if ($_ -is [System.Windows.Controls.MenuItem]) { "$($_.Header):$($_.InputGestureText)" } else { '-' } }) -join ' ')
+    Assert-WtTest 'WPF 찾기: 읽기 전용은 바꾸기만 막고, Esc로 닫으면 찾던 칸에 포커스, F3으로 다시 열며, 글 칸에서도 Ctrl+H, 더 보기에 있다' (
+        $lockLook -ceq '1/10|False|고칠 수 없는 계획서입니다.|SRV-02 교체' -and $closeLook -ceq 'Collapsed|True||True|Visible|2/10' -and $boxLook -ceq 'Visible|True|SRV-02 담당|9/10' -and
+        $menuLook -ceq '실행 취소:Ctrl+Z 다시 실행:Ctrl+Y - 찾아 바꾸기:Ctrl+H -') "$lockLook / $closeLook / $boxLook / $menuLook"
+    # 오류 자리 · 빈칸 · 자리표와 겹친 표시, 아직 그리지 않은 단계로 가기, 글자마다 찾기
+    Reset-WtTestFind; $doc = Get-WtTestDoc; $f = Get-WtTestFind
+    Set-WtTestCell 'impact' '앞 {작업일} (월) 뒤'; Set-WtTestCell 'f2b2/who' '담당'; & $mod { $script:checkAll = $true; Invoke-WtPlanCheck }; Sync-WtTestView 1
+    $null = & $ctrlKey 'F'; Set-WtTestQuery '월) 뒤'; $bothLook = Get-WtTestFound 'impact'; $badRuns = @($doc.Cells['impact'].Button.Content.Inlines | Where-Object { [object]::ReferenceEquals($_.Style, (& $docMod { $script:styles['Plan.Run.Bad'] })) } | ForEach-Object Text) -join ','
+    Set-WtTestQuery ' ] 확'; $blankRuns = @($doc.Cells['f2b2/body'].Button.Content.Children[1].Inlines | Where-Object { $_ -is [System.Windows.Documents.Run] } | ForEach-Object { "$($_.Text)<$($_.Tag[3])>" }) -join ''
+    $f.Regex.IsChecked = $true; Set-WtTestQuery '.'; $dotLook = Get-WtTestFound 'f1a1/body'; $f.Regex.IsChecked = $false
+    $longSteps = @(1..60 | ForEach-Object { New-WtTestStep ('s{0:000}' -f $_) '작업' "단계 $_" @(1..6 | ForEach-Object { "줄 $_" }) })
+    $longSteps[58].lines[4].text = 'SRV-99 여기'
+    $long = New-WtTestPlan '긴 계획서' '2026-12-04' $longSteps
+    Edit-WtTestFile { param($items) $items; $long }; & $mod { Update-WtPlanView }; & $mod { param($id) Open-WtPlanItem $id } $long.id
+    # 보이는 칸은 바로, 나머지는 한가할 때 나눠 칠한다
+    Set-WtTestQuery 'SRV-99'; Move-WtPlanFind
+    $farNow = Get-WtTestFound 's059/body'; Sync-WtTestView
+    $farRun = @((Get-WtTestDoc).Cells['s059/body'].Button.Content.Children | ForEach-Object { $_.Inlines } | Where-Object { $_ -is [System.Windows.Documents.Run] -and $_.Text -ceq 'SRV-99' })[0]
+    $farY = $farRun.Parent.TranslatePoint([System.Windows.Point]::new(0, $farRun.ContentStart.GetCharacterRect('Forward').Y), (Get-WtTestDoc).Scroll).Y
+    $farLook = "$($f.Count.Text)|$($farY -ge 0 -and $farY + 18 -le (Get-WtTestDoc).Scroll.ViewportHeight)|$((Get-WtTestDoc).Current)|$($null -eq (Get-WtTestDoc).Edit)"
+    $f.Query.Text = '줄 3'; & $findMod { Complete-WtPlanFindTyping }
+    $lazyLook = "$((Get-WtTestDoc).FoundWait.Count -gt 40)|$(Get-WtTestFound 's050/body')"; Sync-WtTestView; $lazyLook += "|$((Get-WtTestDoc).FoundWait.Count)|$(Get-WtTestFound 's050/body')"
+    (Get-WtTestDoc).Scroll.ScrollToTop(); Sync-WtTestView; $f.Query.Text = 'SRV-99'; & $findMod { Complete-WtPlanFindTyping }; $lazyLook += "|$(Get-WtTestFound 's059/body')"; Sync-WtTestView
+    Assert-WtTest 'WPF 찾기: 오류 · 빈칸과 겹쳐도 찾은 자리가 보이고 글은 그대로, 맞붙은 자리는 하나로 칠하며, 아직 그리지 않은 단계로도 간다' (
+        $bothLook -ceq '[월)]_,[ 뒤]_' -and $badRuns -ceq '(' -and $blankRuns -ceq 'SRV-02 정지 <text>1단계<step> 뒤<text>[  <blank> ]<blank> 확<text>인 SRV-02<text>' -and $dotLook -clike '*RV-02 백업,ssh SRV-02,백업본 확인,cp a, SRV-02' -and $farLook -ceq '1/1|True|s059|True' -and $lazyLook -ceq 'True||0|줄 3|[SRV-99]_' -and $farNow -ceq '[SRV-99]_') "$lazyLook / $farNow / $bothLook / $badRuns / $blankRuns / $dotLook / $farLook"
+    [void](& $findMod { Close-WtPlanFind })
+    Assert-WtTest 'WPF 작업계획서: 찾아 바꾸기를 돌리는 동안 뜻밖의 오류가 없었다' (-not (Get-WtTestMods).Count) ((Get-WtTestMods) -join '; ')
 } finally {
     foreach ($k in $hosts) { if ($k.Source) { $k.Source.RootVisual = $null; $k.Source.Dispose() } }
     if ($uiMod) { & $uiMod { if ($script:realMods) { Set-Item function:script:Get-WtKeyModifiers $script:realMods } } }

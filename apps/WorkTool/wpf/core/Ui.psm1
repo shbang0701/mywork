@@ -1590,9 +1590,9 @@ $script:stylesXaml = @'
     <Setter Property="ItemTemplate" Value="{StaticResource Memo.SuggestItem}"/>
     <Setter Property="MaxHeight" Value="240"/>
   </Style>
-  <!-- 편집기 위 찾기 · 바꾸기 막대 -->
-  <Style x:Key="Memo.FindOptions" TargetType="StackPanel"><Setter Property="Margin" Value="4,0,0,0"/></Style>
-  <Style x:Key="Memo.FindOption" TargetType="ToggleButton">
+  <!-- 찾기 · 바꾸기 막대(메모 편집기 · 작업계획서) -->
+  <Style x:Key="Find.Options" TargetType="StackPanel"><Setter Property="Margin" Value="4,0,0,0"/></Style>
+  <Style x:Key="Find.Option" TargetType="ToggleButton">
     <Setter Property="FontFamily" Value="{DynamicResource Font.Mono}"/>
     <Setter Property="FontSize" Value="{DynamicResource F.Caption}"/>
     <Setter Property="Foreground" Value="{DynamicResource B.Text.Secondary}"/>
@@ -1616,7 +1616,7 @@ $script:stylesXaml = @'
       <Trigger Property="IsEnabled" Value="False"><Setter Property="Foreground" Value="{DynamicResource B.Text.Disabled}"/><Setter Property="Background" Value="{DynamicResource B.Bg.Canvas}"/></Trigger>
     </Style.Triggers>
   </Style>
-  <Style x:Key="Memo.FindBar" TargetType="Border">
+  <Style x:Key="Find.Bar" TargetType="Border">
     <Setter Property="BorderBrush" Value="{DynamicResource B.Border}"/>
     <Setter Property="BorderThickness" Value="0,0,0,1"/>
     <Setter Property="Padding" Value="0,0,0,8"/>
@@ -2347,6 +2347,8 @@ $script:stylesXaml = @'
   <SolidColorBrush x:Key="Doc.StepHead" Color="#E8E8E8"/>
   <SolidColorBrush x:Key="Doc.StepNo" Color="#F2F2F2"/>
   <SolidColorBrush x:Key="Doc.StepName" Color="#6EADFF"/>
+  <SolidColorBrush x:Key="Doc.Found" Color="#FFE27A"/>
+  <SolidColorBrush x:Key="Doc.FoundNow" Color="#FFB340"/>
   <!-- 표의 고정 폭 열(배율 1 기준). 글자 크기를 바꾸면 Set-WtPlanColumns가 같은 비율로 바꾼다 -->
   <GridLength x:Key="Plan.Col.Label">88</GridLength>
   <GridLength x:Key="Plan.Col.Side">136</GridLength>
@@ -2381,6 +2383,7 @@ $script:stylesXaml = @'
   <Style x:Key="Plan.StateIcon" TargetType="TextBlock" BasedOn="{StaticResource T.Icon}"><Setter Property="FontSize" Value="{DynamicResource F.Caption}"/><Setter Property="Foreground" Value="{DynamicResource B.Status.Error.Icon}"/></Style>
   <Style x:Key="Plan.StateIcon.Success" TargetType="TextBlock" BasedOn="{StaticResource Plan.StateIcon}"><Setter Property="Foreground" Value="{DynamicResource B.Status.Success.Icon}"/></Style>
   <Style x:Key="Plan.Head" TargetType="DockPanel"><Setter Property="Height" Value="{DynamicResource F.Height.Header}"/><Setter Property="Margin" Value="24,0,16,0"/></Style>
+  <Style x:Key="Plan.FindRows" TargetType="StackPanel"><Setter Property="Margin" Value="24,0,16,0"/></Style>
   <Style x:Key="Plan.HeadButtons" TargetType="StackPanel"><Setter Property="Orientation" Value="Horizontal"/><Setter Property="VerticalAlignment" Value="Center"/><Setter Property="Margin" Value="8,0,0,0"/></Style>
   <Style x:Key="Plan.HeadTitle" TargetType="TextBlock" BasedOn="{StaticResource T.Dialog}"><Setter Property="TextWrapping" Value="NoWrap"/><Setter Property="TextTrimming" Value="CharacterEllipsis"/><Setter Property="VerticalAlignment" Value="Center"/></Style>
   <Style x:Key="Plan.HeadStatus" TargetType="StackPanel"><Setter Property="Orientation" Value="Horizontal"/><Setter Property="VerticalAlignment" Value="Center"/><Setter Property="Margin" Value="12,0,0,0"/></Style>
@@ -2410,6 +2413,9 @@ $script:stylesXaml = @'
   <Style x:Key="Plan.PaperTitle" TargetType="TextBlock" BasedOn="{StaticResource Plan.Text}"><Setter Property="FontSize" Value="{DynamicResource F.Display}"/><Setter Property="LineHeight" Value="{DynamicResource F.Display.LineHeight}"/><Setter Property="FontWeight" Value="{DynamicResource F.BodyStrong.Weight}"/><Setter Property="VerticalAlignment" Value="Center"/><Setter Property="Margin" Value="6,8"/></Style>
   <Style x:Key="Plan.SectionTitle" TargetType="TextBlock" BasedOn="{StaticResource T.H2}"><Setter Property="Margin" Value="0,8,0,6"/></Style>
   <!-- 자리표 · 빈칸의 바탕. 글자 바탕만 칠한다(인라인 코드와 같음) -->
+  <!-- 찾은 자리: 옅은 바탕. 지금 자리는 진한 바탕 + 밑줄(색만으로 구별하지 않게) -->
+  <Style x:Key="Plan.Run.Found" TargetType="Run"><Setter Property="Background" Value="{StaticResource Doc.Found}"/><Setter Property="Foreground" Value="{StaticResource Doc.Ink}"/></Style>
+  <Style x:Key="Plan.Run.FoundNow" TargetType="Run"><Setter Property="Background" Value="{StaticResource Doc.FoundNow}"/><Setter Property="Foreground" Value="{StaticResource Doc.Ink}"/><Setter Property="TextDecorations" Value="Underline"/></Style>
   <Style x:Key="Plan.Run.Chip" TargetType="Run"><Setter Property="Background" Value="{DynamicResource B.Fill.Selected.Nav}"/></Style>
   <Style x:Key="Plan.Run.Blank" TargetType="Run"><Setter Property="Background" Value="{DynamicResource B.Status.Warning.Bg}"/><Setter Property="Foreground" Value="{DynamicResource B.Status.Warning.Text}"/></Style>
   <Style x:Key="Plan.Run.Site" TargetType="Run"><Setter Property="Background" Value="{DynamicResource B.Status.Neutral.Bg}"/><Setter Property="Foreground" Value="{DynamicResource B.Status.Neutral.Text}"/></Style>
@@ -3005,6 +3011,178 @@ function New-WtSearchBox([string]$Hint = '검색', [switch]$Compact) {
     [void]$g.Children.Add($hintText)
     @{ Root = $g; Box = $box }
 }
+
+# ---- 찾기 · 바꾸기 막대 (메모 · 작업계획서) -----------------------------------------------------
+
+# 위 줄: 찾기 칸 · Aa · .* · 개수 · 이전 · 다음 · 닫기, 아래 줄: 바꾸기 칸 · 바꾸기 · 모두 바꾸기. 처음에는 숨어 있다.
+# 모양과 옵션 기억만 여기 있고 누르기 · 치기는 부르는 쪽이 붙인다. -Setting: 옵션을 기억할 설정의 앞 글(<앞 글>.case · .regex), -IdPrefix: 옵션 단추의 자동화 Id 앞 글
+function New-WtFindBar([string]$Setting, [string]$IdPrefix) {
+    $bar = [System.Windows.Controls.Border]::new()
+    Set-WtStyle $bar 'Find.Bar'
+    [System.Windows.Input.FocusManager]::SetIsFocusScope($bar, $true)
+    $bar.Visibility = 'Collapsed'
+    $rows = New-WtStack Vertical 8
+
+    [System.Windows.Controls.Grid]::SetIsSharedSizeScope($rows, $true)
+    $top = [System.Windows.Controls.Grid]::new()
+    $top.ColumnDefinitions.Add([System.Windows.Controls.ColumnDefinition]::new())
+    $actions = [System.Windows.Controls.ColumnDefinition]::new(); $actions.Width = 'Auto'; $actions.SharedSizeGroup = 'FindActions'
+    $top.ColumnDefinitions.Add($actions)
+    $optionsColumn = [System.Windows.Controls.ColumnDefinition]::new(); $optionsColumn.Width = 'Auto'
+    $top.ColumnDefinitions.Insert(1, $optionsColumn)
+    $options = New-WtStack Horizontal 4
+    Set-WtStyle $options 'Find.Options'
+    $options.VerticalAlignment = 'Center'
+    # 여백까지 든 폭을 ActualWidth 의존 속성으로 알리는 칸. ColumnDefinition.ActualWidth는 변경 알림이 없다.
+    $optionSlot = [System.Windows.Controls.Grid]::new()
+    [System.Windows.Controls.Grid]::SetColumn($optionSlot, 1)
+    [void]$optionSlot.Children.Add($options)
+    [void]$top.Children.Add($optionSlot)
+    $case = New-WtFindOption $Setting 'case' 'Aa' '대소문자 구분' "$IdPrefix-Case" 'Alt+C'
+    $regex = New-WtFindOption $Setting 'regex' '.*' '정규식' "$IdPrefix-Regex" 'Alt+R'
+    foreach ($option in $case, $regex) { [void](Add-WtChild $options $option) }
+    $topActions = New-WtStack Horizontal
+    # 두 줄의 단추 칸은 폭을 같이 쓴다(아래 줄이 더 넓다). 위 줄도 오른쪽에 붙여 닫기와 「모두 바꾸기」의 오른쪽 끝을 맞춘다(11-22 실사용 18)
+    $topActions.HorizontalAlignment = 'Right'
+    [System.Windows.Controls.Grid]::SetColumn($topActions, 2)
+    [void]$top.Children.Add($topActions)
+    $close = New-WtButton '' -Kind Icon -Icon 0xE711 -ToolTip '닫기 (Esc)'
+    $next = New-WtButton '' -Kind Icon -Icon 0xE74B -ToolTip '다음 찾기 (Enter · F3)'
+    $prev = New-WtButton '' -Kind Icon -Icon 0xE74A -ToolTip '이전 찾기 (Shift+Enter · Shift+F3)'
+    $count = New-WtText '' 'T.Sub'
+    $count.VerticalAlignment = 'Center'
+    $count.Margin = [System.Windows.Thickness]::new(8, 0, 8, 0)
+    foreach ($c in $count, $prev, $next, $close) { [void](Add-WtChild $topActions $c) }
+    $sb = New-WtSearchBox '찾기'
+    [void]$top.Children.Add($sb.Root)
+    [void](Add-WtChild $rows $top)
+
+    $low = [System.Windows.Controls.Grid]::new()
+    $low.ColumnDefinitions.Add([System.Windows.Controls.ColumnDefinition]::new())
+    $actions = [System.Windows.Controls.ColumnDefinition]::new(); $actions.Width = 'Auto'; $actions.SharedSizeGroup = 'FindActions'
+    $low.ColumnDefinitions.Add($actions)
+    $space = [System.Windows.Controls.ColumnDefinition]::new()
+    $space.Width = [System.Windows.GridLength]::new(0)
+    [void][System.Windows.Data.BindingOperations]::SetBinding($space, [System.Windows.Controls.ColumnDefinition]::WidthProperty,
+        [System.Windows.Data.Binding]@{ Source = $optionSlot; Path = 'ActualWidth' })
+    $low.ColumnDefinitions.Insert(1, $space)
+    $lowActions = New-WtStack Horizontal
+    [System.Windows.Controls.Grid]::SetColumn($lowActions, 2)
+    [void]$low.Children.Add($lowActions)
+    $all = New-WtButton '모두 바꾸기' -ToolTip '찾은 것을 모두 바꿉니다'
+    $one = New-WtButton '바꾸기' -ToolTip '고른 곳을 바꾸고 다음을 찾습니다 (Enter)'
+    $one.Margin = [System.Windows.Thickness]::new(8, 0, 0, 0)
+    $all.Margin = [System.Windows.Thickness]::new(8, 0, 0, 0)
+    foreach ($c in $one, $all) {
+        [void](Add-WtChild $lowActions $c)
+        [System.Windows.Controls.ToolTipService]::SetShowOnDisabled($c, $true)
+    }
+    $replaceRoot = [System.Windows.Controls.Grid]::new()
+    $rep = [System.Windows.Controls.TextBox]::new()
+    Set-WtStyle $rep 'Input'
+    $hint = New-WtText '바꿀 글' 'Input.Hint'
+    $rep.Tag = $hint
+    $rep.Add_TextChanged({ param($s, $e) $s.Tag.Visibility = if ($s.Text) { 'Collapsed' } else { 'Visible' } })
+    [void]$replaceRoot.Children.Add($rep)
+    [void]$replaceRoot.Children.Add($hint)
+    $rep.ToolTip = '바꿀 글'
+    [void]$low.Children.Add($replaceRoot)
+    [void](Add-WtChild $rows $low)
+    $bar.Child = $rows
+    $validation = [System.Windows.Data.Binding]::new('Value')
+    $validation.Source = [pscustomobject]@{ Value = '' }
+    $find = @{ Bar = $bar; Rows = $rows; Query = $sb.Box; QueryRoot = $sb.Root; Count = $count; ReplaceRow = $low; Replace = $rep; ReplaceRoot = $replaceRoot
+        Case = $case; Regex = $regex; Prev = $prev; Next = $next; Close = $close; One = $one; All = $all; Error = ''
+        Total = 0; ReplaceTips = @($one.ToolTip, $all.ToolTip)
+        Validation = $sb.Box.SetBinding([System.Windows.FrameworkElement]::UidProperty, $validation) }
+    Update-WtFindBarButtons $find
+    $find
+}
+
+function New-WtFindOption([string]$Setting, [string]$Option, [string]$Text, [string]$Name, [string]$Id, [string]$Key) {
+    $button = [System.Windows.Controls.Primitives.ToggleButton]::new()
+    Set-WtStyle $button 'Find.Option'
+    $button.Content = $Text; $button.ToolTip = "$Name ($Key)"
+    [System.Windows.Automation.AutomationProperties]::SetAutomationId($button, $Id)
+    [System.Windows.Automation.AutomationProperties]::SetName($button, $Name)
+    $button.IsChecked = (Get-WtSetting "$Setting.$Option") -eq $true
+    $button.Tag = @{ Setting = "$Setting.$Option"; Option = $Option }
+    $button.Add_Checked({ param($s, $e) if (-not $s.Tag.Syncing) { Set-WtSetting $s.Tag.Setting $true } })
+    $button.Add_Unchecked({ param($s, $e) if (-not $s.Tag.Syncing) { Set-WtSetting $s.Tag.Setting $false } })
+    $button
+}
+
+# 찾기 칸의 오류(식이 틀림 · 시간 한도). 빈 글이면 지운다
+function Set-WtFindBarError($Find, [string]$Reason = '') {
+    $Find.Error = $Reason
+    Update-WtFindBarButtons $Find
+    Set-WtStyle $Find.Count $(if ($Reason) { 'T.Error' } else { 'T.Sub' })
+    if ($Reason) {
+        [System.Windows.Controls.Validation]::MarkInvalid($Find.Validation,
+            [System.Windows.Controls.ValidationError]::new([System.Windows.Controls.ExceptionValidationRule]::new(), $Find.Validation, $Reason, $null))
+        $Find.Query.Padding = [System.Windows.Thickness]::new(32, 0, 32, 0)
+        $Find.Count.Text = '식 오류'
+        $Find.Count.ToolTip = $Reason
+    } else {
+        [System.Windows.Controls.Validation]::ClearInvalid($Find.Validation)
+        $Find.Query.Padding = [System.Windows.Thickness]::new(32, 0, 10, 0)
+        $Find.Count.ToolTip = $null
+    }
+}
+
+# 바꾸기 단추 둘: 찾은 것이 없거나 식이 틀리면 끈다. -Blocked: 그 밖에 바꿀 수 없는 이유
+function Update-WtFindBarButtons($Find, [string]$Blocked = '') {
+    $reason = if ($Find.Error) { '찾기 식을 고치면 바꿀 수 있습니다.' } elseif ($Blocked) { $Blocked } elseif ($Find.Total -le 0) { '찾은 것이 없습니다.' } else { $null }
+    $i = 0
+    foreach ($button in $Find.One, $Find.All) {
+        $button.IsEnabled = -not [bool]$reason
+        $button.ToolTip = if ($reason) { $reason } else { $Find.ReplaceTips[$i] }
+        $i++
+    }
+}
+
+# 찾다가 난 오류 가운데 식 탓인 것의 이유(한국어 한 문장). 식 탓이 아니면 $null
+function Get-WtFindProblem([System.Exception]$Problem) {
+    while ($Problem.InnerException) { $Problem = $Problem.InnerException }
+    if ($Problem -is [System.Text.RegularExpressions.RegexMatchTimeoutException]) { return '식이 너무 오래 걸립니다. 식을 좁히세요.' }
+    if ($Problem -isnot [System.Text.RegularExpressions.RegexParseException]) { return }
+    switch ([string]$Problem.Error) {
+        'InsufficientClosingParentheses' { return '닫는 괄호 )가 모자랍니다.' }
+        'InsufficientOpeningParentheses' { return '여는 괄호 (가 모자랍니다.' }
+        'UnterminatedBracket' { return '[ ]의 닫는 ]가 없습니다.' }
+        'QuantifierAfterNothing' { return '반복(* + ? {})할 글자가 앞에 없습니다.' }
+        'UnescapedEndingBackslash' { return '끝의 \가 혼자 있습니다.' }
+    }
+    '정규식을 확인하세요. ({0}번째 글자 근처)' -f $Problem.Offset
+}
+
+# .NET 바꾸기 표기와 sed의 \1~\9, \n, \t, \\를 함께 받는다. 알 수 없는 역슬래시는 그대로 둔다.
+function ConvertTo-WtRegexReplacement([string]$Text) {
+    $sb = [System.Text.StringBuilder]::new()
+    for ($i = 0; $i -lt $Text.Length; $i++) {
+        $c = $Text[$i]
+        if ($c -ne '\' -or $i + 1 -ge $Text.Length) { [void]$sb.Append($c); continue }
+        $i++; $c = $Text[$i]
+        switch -CaseSensitive ($c) {
+            { $_ -ge '1' -and $_ -le '9' } { [void]$sb.Append('${').Append($c).Append('}') }
+            'n' { [void]$sb.Append("`n") }
+            't' { [void]$sb.Append("`t") }
+            '\' { [void]$sb.Append('\') }
+            default { [void]$sb.Append('\').Append($c) }
+        }
+    }
+    $sb.ToString()
+}
+
+# 막대에 포커스가 있을 때 Alt+C · Alt+R로 옵션을 바꾼다. 처리했으면 $true
+function Invoke-WtFindOptionKey($Find, $Key, $Modifiers) {
+    if ($Modifiers -ne [System.Windows.Input.ModifierKeys]::Alt -or -not $Find.Bar.IsKeyboardFocusWithin) { return $false }
+    $button = switch ([string]$Key) { 'C' { $Find.Case }; 'R' { $Find.Regex } }
+    if (-not $button) { return $false }
+    $button.IsChecked = -not $button.IsChecked
+    $true
+}
+Export-ModuleMember -Function New-WtFindBar, Set-WtFindBarError, Update-WtFindBarButtons, Get-WtFindProblem, ConvertTo-WtRegexReplacement, Invoke-WtFindOptionKey
 
 # 작은 칩 표시. $Bg/$Fg는 테마 리소스 이름 (예: 'Att.WorkBg', 'Att.Work')
 function New-WtTag([string]$Text, [string]$Bg = 'Bg.Selected', [string]$Fg = 'Accent.Text', [int]$Icon = 0) {

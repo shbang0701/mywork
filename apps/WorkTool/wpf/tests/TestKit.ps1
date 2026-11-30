@@ -4,6 +4,8 @@
 
 .DESCRIPTION
     - Import-WtTestCore: core 모듈을 앱과 같은 순서로 불러온다. 순서는 Start-WorkTool.ps1의 $coreModules 한 곳에서 읽는다.
+      데이터 폴더를 이 프로세스의 임시 자리로 먼저 돌려 두어, New-WtTestData를 빠뜨려도 실제 데이터 폴더에 쓰지 않는다.
+      TestKit을 쓰지 않고 core를 직접 불러온 코드(따로 만든 조각 등)는 막지 못한다.
     - New-WtTestData · Remove-WtTestData: 임시 앱 폴더와 데이터 폴더를 만들고 지운다. 실제 데이터 폴더(문서\WorkTool)는 쓰지 않는다.
     - Write-WtTestLegacyCsv: 예전 WorkTool(WinForms) CSV를 임시 앱 폴더 옆 data에 쓴다.
     - Assert-WtTest: 맞으면 PASS를 찍고, 틀리면 그 자리에서 멈춘다.
@@ -25,6 +27,19 @@ function Import-WtTestCore {
     foreach ($name in @($line.Groups[1].Value -split ',' | ForEach-Object { $_.Trim().Trim("'") } | Where-Object { $_ })) {
         Import-Module (Join-Path $wtTestWpfRoot "core/$name.psm1") -Force -DisableNameChecking -Global
     }
+    Set-WtTestGuard
+}
+
+# 막 불러온 core의 데이터 폴더는 실제 폴더(문서\WorkTool)다. 프로세스마다 하나인 임시 자리로 돌린다(다시 불러와도 같은 자리).
+# 프로세스가 끝날 때 부를 곳이 없어(PowerShell.Exiting은 -File에서 오지 않는다) 끝난 프로세스의 것은 다음 검사가 치운다
+function Set-WtTestGuard {
+    $guard = Get-Variable wtTestGuard -Scope Global -ValueOnly -ErrorAction Ignore
+    if ($guard) { Set-WtAppRoot $guard.App; return }
+    foreach ($old in [System.IO.Directory]::GetDirectories([System.IO.Path]::GetTempPath(), 'wt-guard-*')) {
+        if ((Split-Path $old -Leaf) -notmatch '^wt-guard-(\d+)-[a-f0-9]{32}$' -or (Get-Process -Id ([int]$Matches[1]) -ErrorAction Ignore)) { continue }
+        Remove-WtTestData ([pscustomobject]@{ Root = $old })
+    }
+    $global:wtTestGuard = New-WtTestData "guard-$PID"
 }
 
 # 임시 폴더: <Root>\app(앱 폴더, datapath.txt) · <Root>\data(데이터) · <Root>\app\data(예전 WorkTool 데이터 자리)

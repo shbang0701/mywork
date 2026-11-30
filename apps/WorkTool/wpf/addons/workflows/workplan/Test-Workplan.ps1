@@ -394,6 +394,66 @@ Assert-WtTest '빈 저장소에 새 계획서를 rev 0으로 더한다' (
 
 } finally { Remove-WtTestData $test }
 
+# ---- 찾아 바꾸기 --------------------------------------------------------------------------------
+
+$findPlan = Copy-WtItem $new
+$findPlan.title = 'SRV-01 교체 {작업일}'; $findPlan.date = '2026-12-04'
+$findPlan.fields.author = '홍길동'; $findPlan.fields.target = "SRV-01 / 10.0.0.10`n`nsrv-01-mgmt"; $findPlan.fields.kindText = 'SRV-01'; $findPlan.fields.reason = '{작업일}SRV-01{단계:a1b2} 뒤'
+$findPlan.fields.criteria = 'SRV-01 미기동'; $findPlan.fields.deadline = '{현장}'
+$findPlan.steps = @(
+    [pscustomobject]@{ id = 'a1b2'; phase = '작업'; time = '18:00 SRV-01'; title = 'SRV-01 백업'; who = "SRV-01 담당`n{작업일} 담당"; note = '모르는 칸'
+        lines = @([pscustomobject]@{ text = 'ssh SRV-01 "tar {작업일8} SRV-01"'; command = $false; memo = '모르는 줄 칸' }, [pscustomobject]@{ text = '확인' }, [pscustomobject]@{ text = '' }, [pscustomobject]@{ text = 'SRV-01.10.0.0.10' }) },
+    [pscustomobject]@{ id = 'b2c3'; phase = '작업'; time = ''; title = ''; who = ''; lines = @() })
+$findPlan = Copy-WtItem $findPlan
+$show = { param($hits) (@(foreach ($h in $hits) { "$($h.Key):$($h.Line):$($h.Start)+$($h.Length)" }) -join ' ') }
+$hits = Find-WtWorkplanText $findPlan 'srv-01'
+Assert-WtTest '찾기: 화면 순서로 모든 칸을 찾고, 작업 일자 · 기타가 아닌 기타 내용은 빼며, 자리표 안은 찾지 않는다' (
+    (& $show $hits) -ceq 'title:0:0+6 target:0:0+6 target:2:0+6 reason:0:5+6 a1b2/time:0:6+6 a1b2/body:0:0+6 a1b2/body:1:4+6 a1b2/body:1:23+6 a1b2/body:4:0+6 a1b2/who:0:0+6 criteria:0:0+6' -and
+    (& $show (Find-WtWorkplanText $findPlan 'SRV-01' -CaseSensitive)) -cnotlike '*target:2*' -and
+    (& $show (Find-WtWorkplanText $findPlan '작업일')) -ceq 'title:0:11+3 a1b2/who:1:1+3' -and (& $show (Find-WtWorkplanText $findPlan '단계')) -ceq '' -and
+    (& $show (Find-WtWorkplanText $findPlan '2026-12-04')) -ceq '' -and (Find-WtWorkplanText $findPlan '').Count -eq 0) (& $show $hits)
+$other = Copy-WtItem $findPlan; $other.fields.kind = '기타'
+Assert-WtTest '찾기: 기타면 기타 내용도 찾고, 길이 0인 일치 · 자리표를 넘는 일치는 세지 않으며, 식은 줄마다 맞춘다' (
+    (& $show (Find-WtWorkplanText $other 'SRV-01')) -clike '*kindText:0:0+6*' -and (Find-WtWorkplanText $findPlan 'x*' -RegexMode).Count -eq 0 -and
+    (& $show (Find-WtWorkplanText $findPlan '^SRV-\d+' -RegexMode)) -ceq 'title:0:0+6 target:0:0+6 target:2:0+6 a1b2/body:0:0+6 a1b2/body:4:0+6 a1b2/who:0:0+6 criteria:0:0+6' -and
+    (& $show ((Find-WtWorkplanText $findPlan 'SRV-01.*' -RegexMode) | Where-Object Key -CEQ 'reason')) -ceq 'reason:0:5+6' -and
+    (& $show ((Find-WtWorkplanText $findPlan 'SRV-01[\s\S]*' -RegexMode) | Where-Object Key -CEQ 'reason')) -ceq '') (& $show (Find-WtWorkplanText $findPlan 'SRV-01.*' -RegexMode))
+Assert-WtTestWorkplanThrows '찾기: 틀린 식은 .NET 오류를 그대로 올린다' { Find-WtWorkplanText $findPlan '(' -RegexMode } 'Not enough )'
+$slow = Copy-WtItem $findPlan; $slow.steps[0].lines[0].text = 'a' * 40 + '!'
+$timedOut = $false
+try { [void](Find-WtWorkplanText $slow '(a+)+$' -RegexMode -Milliseconds 100) } catch { $inner = $_.Exception; while ($inner.InnerException) { $inner = $inner.InnerException }; $timedOut = $inner -is [Text.RegularExpressions.RegexMatchTimeoutException] }
+Assert-WtTest '찾기: 오래 걸리는 식은 시간 한도에서 멈춘다' $timedOut
+$beforeJson = Get-WtTestWorkplanJson $findPlan
+$done = Set-WtWorkplanText $findPlan $hits 'SRV-010'
+$doneStep = $done.Plan.steps[0]
+Assert-WtTest '바꾸기: 찾은 곳을 한 번씩 바꾸고(찾을 글을 품어도 끝난다) 명령 표시 · 모르는 칸 · 자리표는 남으며, 받은 계획서와 안 바뀐 단계는 그대로다' (
+    $done.Changed -eq 11 -and $done.Skipped -eq 0 -and ($done.Keys -join ' ') -ceq 'title target reason a1b2/time a1b2/body a1b2/who criteria' -and
+    $done.Plan.title -ceq 'SRV-010 교체 {작업일}' -and $done.Plan.fields.target -ceq "SRV-010 / 10.0.0.10`n`nSRV-010-mgmt" -and $done.Plan.fields.kindText -ceq 'SRV-01' -and $done.Plan.fields.reason -ceq '{작업일}SRV-010{단계:a1b2} 뒤' -and
+    $doneStep.title -ceq 'SRV-010 백업' -and $doneStep.time -ceq '18:00 SRV-010' -and $doneStep.who -ceq "SRV-010 담당`n{작업일} 담당" -and $doneStep.note -ceq '모르는 칸' -and
+    $doneStep.lines[0].text -ceq 'ssh SRV-010 "tar {작업일8} SRV-010"' -and $doneStep.lines[0].command -eq $false -and $doneStep.lines[0].memo -ceq '모르는 줄 칸' -and
+    [object]::ReferenceEquals($doneStep.lines[1], $findPlan.steps[0].lines[1]) -and [object]::ReferenceEquals($done.Plan.steps[1], $findPlan.steps[1]) -and
+    (Get-WtTestWorkplanJson $findPlan) -ceq $beforeJson -and (Set-WtWorkplanText $done.Plan (Find-WtWorkplanText $done.Plan 'SRV-010') 'SRV-01').Plan.title -ceq 'SRV-01 교체 {작업일}') "$($done.Changed)/$($done.Skipped)/$($done.Keys -join ' ')"
+$regexDone = Set-WtWorkplanText $findPlan (Find-WtWorkplanText $findPlan '10\.0\.0\.(\d+)' -RegexMode) '10.0.1.$1' -RegexMode
+$deleted = Set-WtWorkplanText $findPlan (Find-WtWorkplanText $findPlan 'SRV-01' -CaseSensitive) ''
+$same = Set-WtWorkplanText $findPlan (Find-WtWorkplanText $findPlan 'srv-01') 'SRV-01'
+$none = Set-WtWorkplanText $findPlan (Find-WtWorkplanText $findPlan 'SRV-01' -CaseSensitive) 'SRV-01'
+$broken = Set-WtWorkplanText $findPlan (Find-WtWorkplanText $findPlan '확인') "가`r`n나"
+Assert-WtTest '바꾸기: 정규식 그룹 · 빈 글 · 바꿀 글의 줄바꿈(빈칸으로 잇기), 이미 같은 글은 세지 않는다' (
+    $regexDone.Changed -eq 2 -and $regexDone.Plan.fields.target -ceq "SRV-01 / 10.0.1.10`n`nsrv-01-mgmt" -and $regexDone.Plan.steps[0].lines[3].text -ceq 'SRV-01.10.0.1.10' -and
+    $deleted.Plan.title -ceq ' 교체 {작업일}' -and $same.Changed -eq 1 -and $same.Plan.fields.target -ceq "SRV-01 / 10.0.0.10`n`nSRV-01-mgmt" -and $none.Changed -eq 0 -and [object]::ReferenceEquals($none.Plan, $findPlan) -and -not $none.Keys.Count -and
+    $broken.Plan.steps[0].lines[1].text -ceq '가 나') "$($regexDone.Changed)|$($same.Changed)|$($none.Changed)|$($broken.Plan.steps[0].lines[1].text)"
+# 자리표가 새로 생기거나 깨지는 곳은 그대로 둔다
+$risky = Copy-WtItem $findPlan
+$risky.fields.reason = 'X X'; $risky.fields.impact = 'Y{작업일} Y 뒤'; $risky.fields.prepare = '작업일8} 값'; $risky.title = 'X'
+$made = Set-WtWorkplanText $risky (Find-WtWorkplanText $risky 'X' -CaseSensitive) '{작업일}'
+$draft = Set-WtWorkplanText $risky (Find-WtWorkplanText $risky 'X' -CaseSensitive) '{1단계}'
+$hurt = Set-WtWorkplanText $risky (Find-WtWorkplanText $risky 'Y' -CaseSensitive) '$'
+$edge = Set-WtWorkplanText $risky (Find-WtWorkplanText $risky '작업일8') '{작업일8'
+Assert-WtTest '바꾸기: 자리표(고치는 칸의 {n단계}도)가 새로 생기거나 깨지는 곳은 그대로 두고 수를 알린다. 자리표를 쓰지 않는 제목은 바꾼다' (
+    $made.Changed -eq 1 -and $made.Skipped -eq 2 -and $made.Plan.fields.reason -ceq 'X X' -and $made.Plan.title -ceq '{작업일}' -and ($made.Keys -join ' ') -ceq 'title' -and
+    $draft.Skipped -eq 2 -and $draft.Plan.fields.reason -ceq 'X X' -and
+    $hurt.Changed -eq 1 -and $hurt.Skipped -eq 1 -and $hurt.Plan.fields.impact -ceq 'Y{작업일} $ 뒤' -and $edge.Skipped -eq 1 -and $edge.Changed -eq 0) "$($made.Changed)/$($made.Skipped) $($draft.Skipped) $($hurt.Changed)/$($hurt.Skipped)/$($hurt.Plan.fields.impact) $($edge.Skipped)/$($edge.Changed)"
+
 # ---- 크기 기준 --------------------------------------------------------------------------------
 
 $large = Copy-WtItem $new
@@ -414,3 +474,13 @@ foreach ($round in 1..3) {
 Assert-WtTest '크기 기준: 60단계 · 600줄을 300ms 안에 확인한다' (
     $issues.Count -eq 369 -and $elapsed -le 300) ('{0:F1}ms · {1}건' -f $elapsed, $issues.Count)
 Write-Host ('크기 측정 {0:F1}ms · {1}건' -f $elapsed, $issues.Count)
+# 화면은 치다 멈출 때마다 찾는다. 식은 시간 한도(500ms)에 걸리지 않아야 한다
+$elapsed = [double]::MaxValue
+foreach ($round in 1..3) {
+    $watch = [Diagnostics.Stopwatch]::StartNew()
+    $hits = Find-WtWorkplanText $large 'SRV-01'
+    $regexHits = Find-WtWorkplanText $large 'SRV-\d+' -RegexMode
+    $elapsed = [Math]::Min($elapsed, $watch.Elapsed.TotalMilliseconds)
+}
+Assert-WtTest '크기 기준: 60단계 · 600줄에서 글과 식으로 찾기를 합쳐 300ms 안에 한다' ($hits.Count -eq 60 -and $regexHits.Count -eq 60 -and $elapsed -le 300) ('{0:F1}ms · {1} · {2}' -f $elapsed, $hits.Count, $regexHits.Count)
+Write-Host ('찾기 측정 {0:F1}ms' -f $elapsed)

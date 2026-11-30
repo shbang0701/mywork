@@ -1,6 +1,6 @@
 # 업무 탭의 작업계획서 모듈: 계획서를 문서 위에서 바로 고친다. 설계는 docs/plans/workplan-design.md
 # 왼쪽 카드 · 모듈 줄은 업무 탭의 틀(Workflows.psm1)이 그리고, 이 모듈은 목록(New-WtPlanList)과 화면(New-WtPlanView)을 준다.
-# - 여기: 목록 · 문서 머리 · 저장 · 실행 취소 · 확인 돌리기 · 알림 줄. 문서는 WorkplanDoc.psm1, 오른쪽 카드는 WorkplanSide.psm1, 계산은 WorkplanData.psm1.
+# - 여기: 목록 · 문서 머리 · 저장 · 실행 취소 · 확인 돌리기 · 알림 줄. 문서는 WorkplanDoc.psm1, 찾아 바꾸기 막대는 WorkplanFind.psm1, 오른쪽 카드는 WorkplanSide.psm1, 계산은 WorkplanData.psm1.
 # - 계획서 객체는 고치지 않고 바꿀 때마다 새로 만든다(바뀐 부분만 새 객체, 나머지는 같이 쓴다). 그래서 실행 취소는 앞 객체를 들고 있으면 된다.
 # - 저장: 칸을 닫을 때 · 구조를 바꿀 때 바로, 칸을 연 채 1초 쉬어도(칸을 닫지 않고 그 칸의 지금 글을 넣어서). 저장소 핸들만 쓰고 화면은 쓰기를 기다리지 않는다.
 #   작업 일자만은 닫을 때 넣는다(치다 쉰 중간 날짜가 저장되지 않게). 그래서 열린 칸의 글(초안)이 먼저 들어가도 화면의 번호 · 날짜는 그린 것과 견줘 갱신한다.
@@ -404,6 +404,7 @@ function Update-WtPlanKeys([string[]]$Keys) { if ($Keys -and 'date' -cnotin $Key
 # 화면을 지금 계획서에 맞춘다
 function Update-WtPlanScreen([string[]]$Keys, [switch]$All) {
     if (-not $script:ui.Count -or -not $script:plan) { return }
+    Request-WtPlanFind
     if ($All) { Update-WtPlanDocument $script:plan; Add-WtPlanCheck -All } else { Update-WtPlanDocument $script:plan -Only $Keys; foreach ($key in $Keys) { Add-WtPlanCheck $key } }
     if ($All -or $Keys -ccontains 'title') { Update-WtPlanHead }
     if ($All -or @($Keys | Where-Object { $_.EndsWith('/body') }).Count) { Update-WtPlanOutline $script:plan (Get-WtPlanDocument).Current }
@@ -693,6 +694,16 @@ function Convert-WtPlanCheck([string]$Check) {
     Invoke-WtPlanCheck
     $text = if ($Check -ceq '글로 적은 단계 번호') { "$($result.Changed)곳을 단계에 이었습니다." } else { "$($result.Changed)곳을 작업 일자로 바꿨습니다." }
     Show-WtPlanNotice $text @{ Kind = 'plan'; Before = $before; After = $result.Plan; Step = '' }
+}
+
+# 찾아 바꾼 것을 한 번의 실행 취소로 넣는다. $Text가 있으면 알림 줄에 보인다
+function Set-WtPlanReplaced($Result, [string]$Text) {
+    $before = $script:plan
+    if ($Result.Keys.Count) {
+        Set-WtPlan $Result.Plan $before $Result.Keys
+        Invoke-WtPlanCheck
+    }
+    if ($Text) { Show-WtPlanNotice $Text $(if ($Result.Keys.Count) { @{ Kind = 'plan'; Before = $before; After = $Result.Plan; Step = '' } }) }
 }
 
 # ---- 알림 줄 ------------------------------------------------------------------------------------
@@ -1080,6 +1091,9 @@ function Update-WtPlanMoreMenu($Menu) {
         [System.Windows.Controls.ToolTipService]::SetShowOnDisabled($pair[0], $true)
         if (-not $pair[0].IsEnabled) { $pair[0].ToolTip = $pair[1] }
     }
+    $findItem = New-WtMenuItem '찾아 바꾸기' { [void](Open-WtPlanFind -Replace) } -Icon 0xE721; $findItem.InputGestureText = 'Ctrl+H'
+    $Menu.Items.Insert(0, [System.Windows.Controls.Separator]::new())
+    $Menu.Items.Insert(0, $findItem)
     $Menu.Items.Insert(0, [System.Windows.Controls.Separator]::new())
     $Menu.Items.Insert(0, $redoItem)
     $Menu.Items.Insert(0, $undoItem)
@@ -1121,6 +1135,7 @@ function Open-WtPlanItem([string]$Id, [switch]$Auto) {
     $script:issues = @()
     try { Set-WtPlanDocument $script:plan -ReadOnly:$script:readOnly -DateText ([string]$script:dateTexts[$Id]) }
     catch { if (-not $script:readOnly) { throw }; $script:plan = $null; Set-WtPlanDocument $null }
+    Reset-WtPlanFind
     if ((Get-WtSetting 'workplan.last') -cne $Id) { Set-WtSetting 'workplan.last' $Id }
     if (-not $Auto -and $entry.State -eq 'ok') { $short = Get-WtPlanShortcut $Id (Get-WtPlanTitle $script:plan); Add-WtUse -Page $short.Page -Key $short.Key -Title $short.Title -Sub $short.Sub -Icon $short.Icon }
     Update-WtPlanList
@@ -1147,6 +1162,7 @@ function Clear-WtPlanCurrent {
     $script:undo.Clear(); $script:redo.Clear()
     if (-not $script:ui.Count) { return }
     Set-WtPlanDocument $null
+    Reset-WtPlanFind
     Invoke-WtPlanCheck
     Update-WtPlanHead; Update-WtPlanOutline $null ''; Update-WtPlanStatus; Show-WtPlanState
 }
@@ -1323,9 +1339,15 @@ function New-WtPlanView {
         Step = { param($Id) Set-WtPlanOutlineCurrent $Id; Update-WtPlanAddStepTip }
         DateText = { param($Text) if ($Text) { $script:dateTexts[$script:planId] = $Text } else { $script:dateTexts.Remove($script:planId) }; Update-WtPlanDocx }
     }
+    $find = New-WtPlanFind -On @{
+        Plan = { $script:plan }
+        Blocked = { if ($script:readOnly) { '고칠 수 없는 계획서입니다.' } }
+        Close = { Close-WtPlanCell }
+        Apply = { param($Result, $Text) Set-WtPlanReplaced $Result $Text }
+    }
     $body = [System.Windows.Controls.DockPanel]::new()
-    [System.Windows.Controls.DockPanel]::SetDock($head, 'Top')
-    foreach ($x in $head, $doc) { [void]$body.Children.Add($x) }
+    foreach ($x in $head, $find) { [System.Windows.Controls.DockPanel]::SetDock($x, 'Top') }
+    foreach ($x in $head, $find, $doc) { [void]$body.Children.Add($x) }
 
     # 알림 줄: 글이 길면 글만 말줄임하고 실행 취소는 늘 보인다
     $notice = [System.Windows.Controls.Border]::new(); Set-WtStyle $notice 'Plan.Notice'; $notice.Visibility = 'Collapsed'
@@ -1414,6 +1436,12 @@ function Update-WtPlanDay {
 
 # 이 모듈이 골라져 있을 때 누른 키 (틀이 부른다). 처리했으면 $true
 function Invoke-WtPlanKey($Key, $Modifiers) {
+    # 열린 칸에서 고른 글(한 줄)이 있으면 찾을 글이다. 찾기는 그 칸부터
+    $edit = (Get-WtPlanDocument).Edit
+    if ($Key -in 'F', 'H', 'F3', 'Escape') {
+        $picked = if ($edit -and $edit.Box.SelectedText -and $edit.Box.SelectedText -notmatch '[\r\n{]') { $edit.Box.SelectedText } else { '' }
+        if (Invoke-WtPlanFindKey $Key $Modifiers $picked $(if ($edit) { $edit.Cell.Key } else { Get-WtPlanFocusKey })) { return $true }
+    }
     if ($Modifiers -ne [System.Windows.Input.ModifierKeys]::Control) { return $false }
     switch ($Key) {
         'Z' {
@@ -1499,10 +1527,10 @@ Register-WtPart -Parent 'workflows' -Id 'workplan' -Title '작업계획서' -Ico
     -SavePending { Save-WtPlanAll } `
     -ConfirmExit @{ Pending = { Test-WtPlanDateStuck }; Confirm = { Confirm-WtPlanExit } } `
     -OnExit { Stop-WtPlan } `
-    -Help @('작업계획서를 문서 위에서 바로 고칩니다. 단계를 끼우거나 옮기면 번호와 참조가 따라 바뀝니다.', '틀린 날짜 · 끊긴 참조 · 빈칸을 오른쪽 확인에 모아 보입니다.', 'docx 만들기는 문서\작업계획서 폴더에 새 파일로 저장합니다. Word를 켜지 않고, 있는 파일을 덮어쓰지 않습니다.') `
+    -Help @('작업계획서를 문서 위에서 바로 고칩니다. 단계를 끼우거나 옮기면 번호와 참조가 따라 바뀝니다.', '틀린 날짜 · 끊긴 참조 · 빈칸을 오른쪽 확인에 모아 보입니다.', 'Ctrl+F · Ctrl+H로 계획서 안에서 찾고 바꿉니다. 자리표는 건드리지 않고, 모두 바꾸기는 한 번에 되돌립니다.', 'docx 만들기는 문서\작업계획서 폴더에 새 파일로 저장합니다. Word를 켜지 않고, 있는 파일을 덮어쓰지 않습니다.') `
     -Shortcuts @(
         @('Ctrl + N', '빈 계획서 만들기'), @('Ctrl + S', '저장'), @('Ctrl + Z / Ctrl + Y', '칸 밖에서 계획서 실행 취소 / 다시 실행'),
-        @('Enter / F2', '고른 칸 고치기'), @('Tab / Shift + Tab', '칸 안에서 다음 / 앞 칸'), @('Ctrl + Enter', '칸 닫기'), @('Esc', '칸을 열 때로 되돌리고 닫기'),
+        @('Ctrl + F / Ctrl + H / F3', '계획서에서 찾기 / 바꾸기 / 다음 찾기'), @('Alt + C / Alt + R', '찾기 막대에서 대소문자 구분 / 정규식'), @('Enter / F2', '고른 칸 고치기'), @('Tab / Shift + Tab', '칸 안에서 다음 / 앞 칸'), @('Ctrl + Enter', '칸 닫기'), @('Esc', '칸을 열 때로 되돌리고 닫기'),
         @('@', '칸 안에서 단계 · 작업 일자 · 현장 빈칸 넣기'), @('Alt + 아래 / F4', '작업 일자 칸에서 달력 열기'), @('Alt + 위 / 아래', '고른 단계 옮기기'), @('Delete', '고른 단계 · 계획서 삭제')
     )
 

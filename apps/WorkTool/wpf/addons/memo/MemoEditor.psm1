@@ -2269,167 +2269,37 @@ function Invoke-WtMemoSuggestKey($S, $E) {
 # ---- 찾기 · 바꾸기 ----------------------------------------------------------------------------
 
 function New-WtMemoFindBar($Ed) {
-    $bar = [System.Windows.Controls.Border]::new()
-    $bar.Tag = $Ed
-    Set-WtStyle $bar 'Memo.FindBar'
-    [System.Windows.Input.FocusManager]::SetIsFocusScope($bar, $true)
-    $bar.Visibility = 'Collapsed'
-    $bar.Add_GotKeyboardFocus({
+    $f = New-WtFindBar 'memo.find' 'Memo-Find'
+    $f.Bar.Tag = $Ed
+    $f.Bar.Add_GotKeyboardFocus({
         param($s, $e)
         $s.Tag.Find.KeepFocus = $true
         $s.Tag.FocusPending = $null
     })
-    $rows = New-WtStack Vertical 8
-
-    [System.Windows.Controls.Grid]::SetIsSharedSizeScope($rows, $true)
-    $top = [System.Windows.Controls.Grid]::new()
-    $top.ColumnDefinitions.Add([System.Windows.Controls.ColumnDefinition]::new())
-    $actions = [System.Windows.Controls.ColumnDefinition]::new(); $actions.Width = 'Auto'; $actions.SharedSizeGroup = 'MemoFindActions'
-    $top.ColumnDefinitions.Add($actions)
-    $optionsColumn = [System.Windows.Controls.ColumnDefinition]::new(); $optionsColumn.Width = 'Auto'
-    $top.ColumnDefinitions.Insert(1, $optionsColumn)
-    $options = New-WtStack Horizontal 4
-    Set-WtStyle $options 'Memo.FindOptions'
-    $options.VerticalAlignment = 'Center'
-    # 여백까지 든 폭을 ActualWidth 의존 속성으로 알리는 칸. ColumnDefinition.ActualWidth는 변경 알림이 없다.
-    $optionSlot = [System.Windows.Controls.Grid]::new()
-    [System.Windows.Controls.Grid]::SetColumn($optionSlot, 1)
-    [void]$optionSlot.Children.Add($options)
-    [void]$top.Children.Add($optionSlot)
-    $case = New-WtMemoFindOption $Ed 'case' 'Aa' '대소문자 구분' 'Memo-Find-Case' 'Alt+C'
-    $regex = New-WtMemoFindOption $Ed 'regex' '.*' '정규식' 'Memo-Find-Regex' 'Alt+R'
-    foreach ($option in $case, $regex) { [void](Add-WtChild $options $option) }
-    $topActions = New-WtStack Horizontal
-    # 두 줄의 단추 칸은 폭을 같이 쓴다(아래 줄이 더 넓다). 위 줄도 오른쪽에 붙여 닫기와 「모두 바꾸기」의 오른쪽 끝을 맞춘다(11-22 실사용 18)
-    $topActions.HorizontalAlignment = 'Right'
-    [System.Windows.Controls.Grid]::SetColumn($topActions, 2)
-    [void]$top.Children.Add($topActions)
-    $close = New-WtButton '' -Kind Icon -Icon 0xE711 -ToolTip '닫기 (Esc)'
-    $close.Tag = $Ed
-    $close.Add_Click({ param($s, $e) Close-WtMemoFind $s.Tag })
-    $next = New-WtButton '' -Kind Icon -Icon 0xE74B -ToolTip '다음 찾기 (Enter · F3)'
-    $next.Tag = $Ed
-    $next.Add_Click({ param($s, $e) Invoke-WtMemoFind $s.Tag })
-    $prev = New-WtButton '' -Kind Icon -Icon 0xE74A -ToolTip '이전 찾기 (Shift+Enter · Shift+F3)'
-    $prev.Tag = $Ed
-    $prev.Add_Click({ param($s, $e) Invoke-WtMemoFind $s.Tag -Back })
-    $count = New-WtText '' 'T.Sub'
-    $count.VerticalAlignment = 'Center'
-    $count.Margin = [System.Windows.Thickness]::new(8, 0, 8, 0)
-    foreach ($c in $count, $prev, $next, $close) { [void](Add-WtChild $topActions $c) }
-    $sb = New-WtSearchBox '찾기'
-    $sb.Root.Tag = $Ed
-    $sb.Box.Add_TextChanged({ param($s, $e) Invoke-WtMemoFind $s.Parent.Tag -Here })
-    $sb.Box.Add_PreviewKeyDown({
+    foreach ($option in $f.Case, $f.Regex) { $option.Tag.Editor = $Ed }
+    foreach ($x in $f.Close, $f.Next, $f.Prev, $f.One, $f.All, $f.QueryRoot, $f.ReplaceRoot) { $x.Tag = $Ed }
+    $f.Close.Add_Click({ param($s, $e) Close-WtMemoFind $s.Tag })
+    $f.Next.Add_Click({ param($s, $e) Invoke-WtMemoFind $s.Tag })
+    $f.Prev.Add_Click({ param($s, $e) Invoke-WtMemoFind $s.Tag -Back })
+    $f.Query.Add_TextChanged({ param($s, $e) Invoke-WtMemoFind $s.Parent.Tag -Here })
+    $f.Query.Add_PreviewKeyDown({
             param($s, $e)
             if ($e.Key -ne 'Return') { return }
             $e.Handled = $true
             $back = ([System.Windows.Input.Keyboard]::Modifiers -band 'Shift') -ne 0
             Invoke-WtMemoFind $s.Parent.Tag -Back:$back
         })
-    [void]$top.Children.Add($sb.Root)
-    [void](Add-WtChild $rows $top)
-
-    $low = [System.Windows.Controls.Grid]::new()
-    $low.ColumnDefinitions.Add([System.Windows.Controls.ColumnDefinition]::new())
-    $actions = [System.Windows.Controls.ColumnDefinition]::new(); $actions.Width = 'Auto'; $actions.SharedSizeGroup = 'MemoFindActions'
-    $low.ColumnDefinitions.Add($actions)
-    $space = [System.Windows.Controls.ColumnDefinition]::new()
-    $space.Width = [System.Windows.GridLength]::new(0)
-    [void][System.Windows.Data.BindingOperations]::SetBinding($space, [System.Windows.Controls.ColumnDefinition]::WidthProperty,
-        [System.Windows.Data.Binding]@{ Source = $optionSlot; Path = 'ActualWidth' })
-    $low.ColumnDefinitions.Insert(1, $space)
-    $lowActions = New-WtStack Horizontal
-    [System.Windows.Controls.Grid]::SetColumn($lowActions, 2)
-    [void]$low.Children.Add($lowActions)
-    $all = New-WtButton '모두 바꾸기' -ToolTip '찾은 것을 모두 바꿉니다'
-    $all.Tag = $Ed
-    $all.Add_Click({ param($s, $e) Invoke-WtMemoReplace $s.Tag -All })
-    $one = New-WtButton '바꾸기' -ToolTip '고른 곳을 바꾸고 다음을 찾습니다 (Enter)'
-    $one.Tag = $Ed
-    $one.Add_Click({ param($s, $e) Invoke-WtMemoReplace $s.Tag })
-    $one.Margin = [System.Windows.Thickness]::new(8, 0, 0, 0)
-    $all.Margin = [System.Windows.Thickness]::new(8, 0, 0, 0)
-    foreach ($c in $one, $all) {
-        [void](Add-WtChild $lowActions $c)
-        [System.Windows.Controls.ToolTipService]::SetShowOnDisabled($c, $true)
-    }
-    $replaceRoot = [System.Windows.Controls.Grid]::new()
-    $replaceRoot.Tag = $Ed
-    $rep = [System.Windows.Controls.TextBox]::new()
-    Set-WtStyle $rep 'Input'
-    $hint = New-WtText '바꿀 글' 'Input.Hint'
-    $rep.Tag = $hint
-    $rep.Add_TextChanged({ param($s, $e) $s.Tag.Visibility = if ($s.Text) { 'Collapsed' } else { 'Visible' } })
-    [void]$replaceRoot.Children.Add($rep)
-    [void]$replaceRoot.Children.Add($hint)
-    $rep.ToolTip = '바꿀 글'
-    $rep.Add_PreviewKeyDown({ param($s, $e) if ($e.Key -eq 'Return') { $e.Handled = $true; Invoke-WtMemoReplace $s.Parent.Tag } })
-    [void]$low.Children.Add($replaceRoot)
-    [void](Add-WtChild $rows $low)
-    $bar.Child = $rows
-    $validation = [System.Windows.Data.Binding]::new('Value')
-    $validation.Source = [pscustomobject]@{ Value = '' }
-    $Ed.Find = @{ Bar = $bar; Rows = $rows; Query = $sb.Box; Count = $count; ReplaceRow = $low; Replace = $rep; ReadIndex = -1
-        Case = $case; Regex = $regex; One = $one; All = $all; Error = ''; LastMatch = $null; KeepFocus = $false
-        Total = 0; ReplaceTips = @($one.ToolTip, $all.ToolTip); CountedText = $null; RecountQueued = $false
-        Validation = $sb.Box.SetBinding([System.Windows.FrameworkElement]::UidProperty, $validation) }
-    Update-WtMemoReplaceButtons $Ed
-    $bar
+    $f.All.Add_Click({ param($s, $e) Invoke-WtMemoReplace $s.Tag -All })
+    $f.One.Add_Click({ param($s, $e) Invoke-WtMemoReplace $s.Tag })
+    $f.Replace.Add_PreviewKeyDown({ param($s, $e) if ($e.Key -eq 'Return') { $e.Handled = $true; Invoke-WtMemoReplace $s.Parent.Tag } })
+    $f.ReadIndex = -1; $f.LastMatch = $null; $f.KeepFocus = $false; $f.CountedText = $null; $f.RecountQueued = $false
+    $Ed.Find = $f
+    $f.Bar
 }
 
-function New-WtMemoFindOption($Ed, [string]$Option, [string]$Text, [string]$Name, [string]$Id, [string]$Key) {
-    $button = [System.Windows.Controls.Primitives.ToggleButton]::new()
-    Set-WtStyle $button 'Memo.FindOption'
-    $button.Content = $Text; $button.ToolTip = "$Name ($Key)"
-    [System.Windows.Automation.AutomationProperties]::SetAutomationId($button, $Id)
-    [System.Windows.Automation.AutomationProperties]::SetName($button, $Name)
-    $button.IsChecked = (Get-WtSetting "memo.find.$Option") -eq $true
-    $button.Tag = @{ Editor = $Ed; Option = $Option }
-    $button.Add_Checked({ param($s, $e) if (-not $s.Tag.Syncing) { Set-WtSetting "memo.find.$($s.Tag.Option)" $true } })
-    $button.Add_Unchecked({ param($s, $e) if (-not $s.Tag.Syncing) { Set-WtSetting "memo.find.$($s.Tag.Option)" $false } })
-    $button
-}
+function Set-WtMemoFindError($Ed, [string]$Reason = '') { Set-WtFindBarError $Ed.Find $Reason }
 
-function Set-WtMemoFindError($Ed, [string]$Reason = '') {
-    $f = $Ed.Find
-    $f.Error = $Reason
-    Update-WtMemoReplaceButtons $Ed
-    Set-WtStyle $f.Count $(if ($Reason) { 'T.Error' } else { 'T.Sub' })
-    if ($Reason) {
-        [System.Windows.Controls.Validation]::MarkInvalid($f.Validation,
-            [System.Windows.Controls.ValidationError]::new([System.Windows.Controls.ExceptionValidationRule]::new(), $f.Validation, $Reason, $null))
-        $f.Query.Padding = [System.Windows.Thickness]::new(32, 0, 32, 0)
-        $f.Count.Text = '식 오류'
-        $f.Count.ToolTip = $Reason
-    } else {
-        [System.Windows.Controls.Validation]::ClearInvalid($f.Validation)
-        $f.Query.Padding = [System.Windows.Thickness]::new(32, 0, 10, 0)
-        $f.Count.ToolTip = $null
-    }
-}
-
-function Update-WtMemoReplaceButtons($Ed) {
-    $f = $Ed.Find
-    $reason = if ($f.Error) { '찾기 식을 고치면 바꿀 수 있습니다.' } elseif ($f.Total -le 0) { '찾은 것이 없습니다.' } else { $null }
-    $i = 0
-    foreach ($button in $f.One, $f.All) {
-        $button.IsEnabled = -not [bool]$reason
-        $button.ToolTip = if ($reason) { $reason } else { $f.ReplaceTips[$i] }
-        $i++
-    }
-}
-
-function Format-WtMemoRegexError([System.Text.RegularExpressions.RegexParseException]$ParseError) {
-    switch ([string]$ParseError.Error) {
-        'InsufficientClosingParentheses' { return '닫는 괄호 )가 모자랍니다.' }
-        'InsufficientOpeningParentheses' { return '여는 괄호 (가 모자랍니다.' }
-        'UnterminatedBracket' { return '[ ]의 닫는 ]가 없습니다.' }
-        'QuantifierAfterNothing' { return '반복(* + ? {})할 글자가 앞에 없습니다.' }
-        'UnescapedEndingBackslash' { return '끝의 \가 혼자 있습니다.' }
-    }
-    '정규식을 확인하세요. ({0}번째 글자 근처)' -f $ParseError.Offset
-}
+function Update-WtMemoReplaceButtons($Ed) { Update-WtFindBarButtons $Ed.Find }
 
 function Open-WtMemoFind($Ed, [switch]$Replace) {
     $Ed.FocusPending = $null   # 찾기 칸으로 옮긴 포커스를 이전 섬의 Loaded 처리기가 가져가지 않게 한다.
@@ -2491,32 +2361,12 @@ function Get-WtMemoFindHits($Ed, [string]$Text, [switch]$Read) {
         Set-WtMemoFindError $Ed
         return , $hits
     } catch {
-        $error = $_.Exception
-        while ($error.InnerException) { $error = $error.InnerException }
         $f.Total = 0
-        if ($error -is [System.Text.RegularExpressions.RegexMatchTimeoutException]) { Set-WtMemoFindError $Ed '식이 너무 오래 걸립니다. 식을 좁히세요.' }
-        elseif ($error -is [System.Text.RegularExpressions.RegexParseException]) { Set-WtMemoFindError $Ed (Format-WtMemoRegexError $error) }
-        else { throw }
+        $reason = Get-WtFindProblem $_.Exception
+        if (-not $reason) { throw }
+        Set-WtMemoFindError $Ed $reason
         return $null
     }
-}
-
-# .NET 바꾸기 표기와 sed의 \1~\9, \n, \t, \\를 함께 받는다. 알 수 없는 역슬래시는 그대로 둔다.
-function ConvertTo-WtMemoRegexReplacement([string]$Text) {
-    $sb = [System.Text.StringBuilder]::new()
-    for ($i = 0; $i -lt $Text.Length; $i++) {
-        $c = $Text[$i]
-        if ($c -ne '\' -or $i + 1 -ge $Text.Length) { [void]$sb.Append($c); continue }
-        $i++; $c = $Text[$i]
-        switch -CaseSensitive ($c) {
-            { $_ -ge '1' -and $_ -le '9' } { [void]$sb.Append('${').Append($c).Append('}') }
-            'n' { [void]$sb.Append("`n") }
-            't' { [void]$sb.Append("`t") }
-            '\' { [void]$sb.Append('\') }
-            default { [void]$sb.Append('\').Append($c) }
-        }
-    }
-    $sb.ToString()
 }
 
 # 줄바꿈 \n 글의 위치 ↔ 줄 · 칸
@@ -2744,7 +2594,7 @@ function Invoke-WtMemoReplace($Ed, [switch]$All) {
         if ($f.Error) { return }
         if (-not $hits.Count) { Update-WtMemoFindCount $Ed -1 0; return }
         $regexMode = $f.Regex.IsChecked -eq $true
-        if ($regexMode) { $rep = ConvertTo-WtMemoRegexReplacement $rep }
+        if ($regexMode) { $rep = ConvertTo-WtRegexReplacement $rep }
         if ($All) {
             $n = $hits.Count
             $sb = [System.Text.StringBuilder]::new()
@@ -2831,13 +2681,7 @@ function Invoke-WtMemoEditorKey($S, $E) {
 
 function Get-WtMemoEditorModifiers { [System.Windows.Input.Keyboard]::Modifiers }
 
-function Invoke-WtMemoFindOptionKey($Ed, $Key, $Mods) {
-    if ($Mods -ne [System.Windows.Input.ModifierKeys]::Alt -or -not $Ed.Find.Bar.IsKeyboardFocusWithin) { return $false }
-    $button = switch ([string]$Key) { 'C' { $Ed.Find.Case }; 'R' { $Ed.Find.Regex } }
-    if (-not $button) { return $false }
-    $button.IsChecked = -not $button.IsChecked
-    $true
-}
+function Invoke-WtMemoFindOptionKey($Ed, $Key, $Mods) { Invoke-WtFindOptionKey $Ed.Find $Key $Mods }
 
 Register-WtSettingHandler {
     param($key, $value)

@@ -113,7 +113,7 @@ function New-WtPlanDocument([hashtable]$On) {
         Root = $root; Scroll = $scroll; Paper = $paper; Flow = $flow; Over = $over; Grip = $grip; Plus = $plus; Line = $line
         On = $(if ($On) { $On } else { @{} }); Plan = $null; Numbers = $null; ReadOnly = $false; DateText = ''
         Cells = [System.Collections.Specialized.OrderedDictionary]::new([StringComparer]::Ordinal); Rows = [System.Collections.Generic.Dictionary[string, object]]::new([StringComparer]::Ordinal)
-        Steps = $null; Kinds = @(); Bad = @{}; Edit = $null; Building = $false; Built = 0; Tail = $null; ShownDate = ''; ShownNumbers = $null; PlusAt = $null; Draws = 0; Drag = $null; DragTimer = $null; Current = ''; Room = 8; At = $null; Left = $null; Quiet = $false; SpareHost = $spareHost; Spare = $null; SpareAsked = $false
+        Steps = $null; Kinds = @(); Bad = @{}; Edit = $null; Building = $false; Built = 0; Tail = $null; ShownDate = ''; ShownNumbers = $null; PlusAt = $null; Draws = 0; Drag = $null; DragTimer = $null; Current = ''; Room = 8; At = $null; Left = $null; Quiet = $false; SpareHost = $spareHost; Spare = $null; SpareAsked = $false; Found = @{}; FoundWait = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal); FoundAsked = $false
     }
     Set-WtPlanColumns $root
     if (-not $script:scaleHandler) {
@@ -232,7 +232,7 @@ function Set-WtPlanDocument($Plan, [switch]$ReadOnly, [string]$DateText = '') {
     if ($doc.Edit) { $doc.Edit.Closed = $true; Hide-WtPlanSuggest $doc.Edit; $doc.Edit = $null }
     Hide-WtPlanHandles
     $doc.Flow.Children.Clear(); $doc.Cells.Clear(); $doc.Rows.Clear()
-    $doc.Plan = $Plan; $doc.ReadOnly = [bool]$ReadOnly; $doc.DateText = $DateText; $doc.Bad = @{}; $doc.Building = $false; $doc.Built = 0; $doc.Tail = $null; $doc.Steps = $null; $doc.Current = ''
+    $doc.Plan = $Plan; $doc.ReadOnly = [bool]$ReadOnly; $doc.DateText = $DateText; $doc.Bad = @{}; $doc.Found = @{}; $doc.FoundWait.Clear(); $doc.Building = $false; $doc.Built = 0; $doc.Tail = $null; $doc.Steps = $null; $doc.Current = ''
     $doc.Scroll.ScrollToTop()
     if ($null -eq $Plan) { return }
     if (-not $doc.ReadOnly) { Request-WtPlanEditor }
@@ -421,6 +421,8 @@ function Get-WtPlanCellSign($Cell, [string]$Text) {
     if ($Cell.Kind -eq 'body') { foreach ($line in (Get-WtPlanCellStep $Cell).lines) { if ($line.command -is [bool]) { $extra += "|$($line.text.Length)$($line.command)" } } }
     $bad = $doc.Bad[$Cell.Key]
     if ($bad) { $extra += '!'; foreach ($range in $bad) { $extra += "$($range[0]):$($range[1]):$($range[2])," } }
+    $found = $doc.Found[$Cell.Key]
+    if ($found) { $extra += '?'; foreach ($range in $found) { $extra += "$($range[0]):$($range[1]):$($range[2]):$($range[3])," } }
     "$Text`n$extra"
 }
 
@@ -447,7 +449,7 @@ function Set-WtPlanCellView($Cell, [switch]$IfChanged) {
     $doc.Draws++
     $styles = $script:styles
     $hasTokens = $Cell.Tokens -and ($text.Contains('{') -or $text.Contains('['))
-    $hasBad = $doc.Bad.ContainsKey($Cell.Key)
+    $hasBad = $doc.Bad.ContainsKey($Cell.Key) -or $doc.Found.ContainsKey($Cell.Key)
     $body = $Cell.Kind -eq 'body'
     $steps = if ($body) { (Get-WtPlanCellStep $Cell).lines } else { $null }
     $panel = if ($body) { [System.Windows.Controls.StackPanel]::new() } else { $null }
@@ -487,25 +489,39 @@ function Test-WtPlanCommandLine($Line, [string]$Text) {
 # 한 줄의 글 조각을 넣는다. 조각(Run)의 Tag = 줄 · 저장한 글에서의 시작 · 길이 · 종류 (누른 자리를 커서로, 우클릭을 빈칸으로 잇는 데 쓴다)
 function Add-WtPlanRuns($Block, [string]$Raw, $Cell, [int]$Line) {
     $doc = $script:doc
-    $bad = @(foreach ($range in $doc.Bad[$Cell.Key]) { if ($range[0] -eq $Line) { , $range } })
+    $marks = @(foreach ($range in $doc.Bad[$Cell.Key]) { if ($range[0] -eq $Line) { , @($range[1], ($range[1] + $range[2]), 'Plan.Run.Bad') } })
+    # 찾은 자리가 오류 자리와 겹치면 찾은 자리로 보인다
+    $found = @(foreach ($range in $doc.Found[$Cell.Key]) { if ($range[0] -eq $Line) { , @($range[1], ($range[1] + $range[2]), $(if ($range[3]) { 'Plan.Run.FoundNow' } else { 'Plan.Run.Found' })) } })
     $pieces = if ($Cell.Tokens -and ($Raw.Contains('{') -or $Raw.Contains('['))) { Split-WtWorkplanText $Raw $doc.Plan $doc.Numbers } else { [pscustomobject]@{ Kind = 'text'; Text = $Raw; Raw = $Raw } }
     $at = 0
     foreach ($piece in $pieces) {
         $end = $at + $piece.Raw.Length
-        if ($piece.Kind -ne 'text') {
-            $name = switch ($piece.Kind) { 'blank' { 'Plan.Run.Blank' } 'site' { 'Plan.Run.Site' } 'missing' { 'Plan.Run.Bad' } default { 'Plan.Run.Chip' } }
+        if ($piece.Kind -ceq 'blank' -and -not $found.Count) { [void](Add-WtPlanRun $Block $piece.Text 'Plan.Run.Blank' @($Line, $at, $piece.Raw.Length, 'blank')) }
+        elseif ($piece.Kind -cne 'text' -and $piece.Kind -cne 'blank') {
+            $name = switch ($piece.Kind) { 'site' { 'Plan.Run.Site' } 'missing' { 'Plan.Run.Bad' } default { 'Plan.Run.Chip' } }
             $run = Add-WtPlanRun $Block $piece.Text $name @($Line, $at, $piece.Raw.Length, $piece.Kind)
-            if ($piece.Kind -ne 'blank' -and $piece.Kind -ne 'site') { $Cell.Live.Add(@($run, $piece.Raw)) }
+            if ($piece.Kind -ne 'site') { $Cell.Live.Add(@($run, $piece.Raw)) }
         } else {
+            $blank = $piece.Kind -ceq 'blank'
+            $ranges = $found
+            if (-not $blank) { $ranges = $marks + $found }
             $from = $at
-            foreach ($range in $bad) {
-                $s = [Math]::Max($from, $range[1]); $e = [Math]::Min($end, $range[1] + $range[2])
-                if ($e -le $s) { continue }
-                if ($s -gt $from) { [void](Add-WtPlanRun $Block $Raw.Substring($from, $s - $from) '' @($Line, $from, ($s - $from), 'text')) }
-                [void](Add-WtPlanRun $Block $Raw.Substring($s, $e - $s) 'Plan.Run.Bad' @($Line, $s, ($e - $s), 'text'))
-                $from = $e
+            if (-not $Raw.Length) { [void](Add-WtPlanRun $Block '' '' @($Line, 0, 0, 'text')) }
+            while ($from -lt $end) {
+                # 다음 경계까지가 한 조각이다. 뒤의 것이 앞의 것을 덮는다(오류 → 찾은 자리)
+                $to = $end; $style = if ($blank) { 'Plan.Run.Blank' } else { '' }
+                foreach ($range in $ranges) {
+                    if ($range[1] -le $from -or $range[0] -ge $end) { continue }
+                    if ($range[0] -gt $from) { $to = [Math]::Min($to, $range[0]); continue }
+                    $style = $range[2]; $to = [Math]::Min($to, $range[1])
+                }
+                # 빈칸의 조각은 빈칸 전체의 자리를 든다(우클릭 · 누른 자리가 빈칸을 안다). 함수를 부르지 않고 바로 만든다(줄마다 여럿이다)
+                $run = [System.Windows.Documents.Run]::new($Raw.Substring($from, $to - $from))
+                if ($style) { $run.Style = $script:styles[$style] }
+                if ($blank) { $run.Tag = @($Line, $at, $piece.Raw.Length, 'blank') } else { $run.Tag = @($Line, $from, ($to - $from), 'text') }
+                [void]$Block.Inlines.Add($run)
+                $from = $to
             }
-            if ($end -gt $from -or -not $Raw.Length) { [void](Add-WtPlanRun $Block $Raw.Substring($from, $end - $from) '' @($Line, $from, ($end - $from), 'text')) }
         }
         $at = $end
     }
@@ -666,6 +682,101 @@ function Set-WtPlanDocIssues([object[]]$Issues) {
     $doc.Bad = $bad
     foreach ($key in @(@($old.Keys) + @($bad.Keys) | Sort-Object -Unique)) { $cell = $doc.Cells[$key]; if ($cell) { Set-WtPlanCellView $cell -IfChanged } }
     if ($doc.Cells.Contains('date')) { Set-WtPlanCellView $doc.Cells['date'] -IfChanged }
+}
+
+# 찾은 자리(WorkplanData의 Find-WtWorkplanText, 화면 순서)를 칠한다. $At: 지금 자리(-1이면 없음).
+# 칸 하나를 다시 그리는 데 10~20ms라, 바뀐 칸 가운데 보이는 칸은 바로 · 나머지는 한가할 때 나눠 칠한다. -Later: 보이는 칸도 나중에(곧 다시 그릴 때)
+function Set-WtPlanDocFound([object[]]$Hits, [int]$At, [switch]$Later) {
+    $doc = $script:doc
+    $found = @{}
+    for ($i = 0; $i -lt $Hits.Count; $i++) {
+        $hit = $Hits[$i]
+        if (-not $found.ContainsKey($hit.Key)) { $found[$hit.Key] = [System.Collections.Generic.List[object]]::new() }
+        $list = $found[$hit.Key]
+        $last = $null
+        if ($list.Count) { $last = $list[$list.Count - 1] }
+        # 맞붙은 자리는 하나로 칠한다(글자 하나씩 찾으면 조각이 너무 많다)
+        if ($i -ne $At -and $last -and -not $last[3] -and $last[0] -eq $hit.Line -and $last[1] + $last[2] -eq $hit.Start) { $last[2] += $hit.Length; continue }
+        $list.Add(@($hit.Line, $hit.Start, $hit.Length, ($i -eq $At)))
+    }
+    foreach ($map in $doc.Found, $found) { foreach ($key in $map.Keys) { [void]$doc.FoundWait.Add($key) } }
+    $doc.Found = $found
+    if (-not $Later) {
+        foreach ($key in @($doc.FoundWait)) {
+            $cell = $doc.Cells[$key]
+            if ($cell -and -not (Test-WtPlanCellShown $cell)) { continue }
+            [void]$doc.FoundWait.Remove($key)
+            if ($cell) { Set-WtPlanCellView $cell -IfChanged }
+        }
+    }
+    Request-WtPlanFoundCells
+}
+function Request-WtPlanFoundCells {
+    $doc = $script:doc
+    if ($doc.FoundAsked -or -not $doc.FoundWait.Count) { return }
+    $doc.FoundAsked = $true
+    [void]$doc.Root.Dispatcher.BeginInvoke([System.Windows.Threading.DispatcherPriority]::Background, [Action]{
+            $doc = $script:doc
+            $doc.FoundAsked = $false
+            $budget = (Get-WtUiWorkBudget).Milliseconds
+            $watch = [System.Diagnostics.Stopwatch]::StartNew()
+            foreach ($key in @($doc.FoundWait)) {
+                [void]$doc.FoundWait.Remove($key)
+                $cell = $doc.Cells[$key]
+                if ($cell) { Set-WtPlanCellView $cell -IfChanged }
+                if ($watch.ElapsedMilliseconds -ge $budget) { break }
+            }
+            Request-WtPlanFoundCells
+        })
+}
+# 칸이 지금 보기 안에 걸쳐 있는지
+function Test-WtPlanCellShown($Cell) {
+    $scroll = $script:doc.Scroll
+    if (-not $Cell.Slot.IsVisible -or $Cell.Slot.Visibility -ne 'Visible') { return $false }
+    $top = $Cell.Slot.TranslatePoint([System.Windows.Point]::new(0, 0), $scroll).Y
+    $top -lt $scroll.ViewportHeight -and $top + $Cell.Slot.ActualHeight -gt 0
+}
+
+# 지금 자리(칠한 조각)가 보이게 스크롤한다. 칸은 열지 않는다
+function Show-WtPlanFound($Hit) {
+    $doc = $script:doc
+    if (-not $doc.Cells.Contains($Hit.Key)) { Complete-WtPlanBuild }
+    $cell = $doc.Cells[$Hit.Key]
+    if (-not $cell -or $cell.Slot.Visibility -ne 'Visible') { return }
+    if ($cell.Step) { Set-WtPlanCurrent $cell.Step }
+    [void]$doc.FoundWait.Remove($Hit.Key)
+    Set-WtPlanCellView $cell -IfChanged
+    $doc.Root.UpdateLayout()
+    foreach ($block in @(if ($cell.Button.Content -is [System.Windows.Controls.TextBlock]) { $cell.Button.Content } else { $cell.Button.Content.Children })) {
+        foreach ($run in $block.Inlines) {
+            if ($run -isnot [System.Windows.Documents.Run] -or -not $run.Tag -or $run.Tag[0] -ne $Hit.Line -or $run.Style -ne $script:styles['Plan.Run.FoundNow']) { continue }
+            $rect = $run.ContentStart.GetCharacterRect('Forward')
+            if ($rect.IsEmpty) { continue }
+            $y = $block.TranslatePoint([System.Windows.Point]::new(0, $rect.Y), $doc.Scroll).Y
+            $room = $doc.Scroll.ViewportHeight - $doc.Room
+            if ($y -lt 8) { $doc.Scroll.ScrollToVerticalOffset($doc.Scroll.VerticalOffset + $y - 48) }
+            elseif ($y + $rect.Height -gt $room) { $doc.Scroll.ScrollToVerticalOffset($doc.Scroll.VerticalOffset + $y + $rect.Height - $room + 48) }
+            return
+        }
+    }
+}
+# 포커스가 있는 칸의 키(보는 칸 · 단계의 번호 · 구간). 없으면 빈 글
+function Get-WtPlanFocusKey {
+    $focus = [System.Windows.Input.Keyboard]::FocusedElement
+    $cell = Get-WtPlanButtonCell $focus
+    if ($cell) { return $cell.Key }
+    $id = Find-WtPlanStepId $focus
+    if ($id) { "$id/time" } else { '' }
+}
+
+# 그 칸(없으면 제목)의 보는 단추에 포커스를 둔다
+function Set-WtPlanCellFocus([string]$Key) {
+    $doc = $script:doc
+    if (-not $doc.Plan) { return }
+    if ($Key -and -not $doc.Cells.Contains($Key)) { Complete-WtPlanBuild }
+    $cell = if ($Key -and $doc.Cells.Contains($Key) -and $doc.Cells[$Key].Slot.Visibility -eq 'Visible') { $doc.Cells[$Key] } else { $doc.Cells['title'] }
+    $doc.Quiet = $true
+    try { [void]$cell.Button.Focus() } finally { $doc.Quiet = $false }
 }
 
 # ---- 누른 자리 ----------------------------------------------------------------------------------
@@ -1872,5 +1983,5 @@ function Show-WtPlanStep([string]$Id, [switch]$NoFocus) {
     if (-not $NoFocus) { [void]$row.No.Focus() }
 }
 
-Export-ModuleMember -Function New-WtPlanDocument, Set-WtPlanDocument, Set-WtPlanDocPlan, Update-WtPlanDocument, Set-WtPlanDocIssues, Open-WtPlanCell, Close-WtPlanCell,
+Export-ModuleMember -Function New-WtPlanDocument, Set-WtPlanDocument, Set-WtPlanDocPlan, Update-WtPlanDocument, Set-WtPlanDocIssues, Set-WtPlanDocFound, Show-WtPlanFound, Set-WtPlanCellFocus, Get-WtPlanFocusKey, Open-WtPlanCell, Close-WtPlanCell,
     Get-WtPlanDraft, Get-WtPlanOpenCell, Test-WtPlanDateOpen, Test-WtPlanDateTyping, Use-WtPlanDateBehind, Sync-WtPlanSession, Get-WtPlanValueKey, Get-WtPlanValueAt, Get-WtPlanChange, Test-WtPlanFocusLost, Get-WtPlanDocument, Get-WtPlanFieldLabel, Get-WtPlanIssueKey, Get-WtPlanIssueLine, Set-WtPlanLineCommand, Show-WtPlanCell, Show-WtPlanStep, Restore-WtPlanFocus, Save-WtPlanPlace, Restore-WtPlanPlace, Complete-WtPlanBuild

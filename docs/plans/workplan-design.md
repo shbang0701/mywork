@@ -3,7 +3,7 @@
 WorkTool 업무 탭에서 작업계획서를 문서 위에서 바로 고치고 docx로 만드는 기능의 설계입니다.
 날짜를 잘못 적거나 단계 번호가 어긋난 채로 내는 일을 막는 것이 목적입니다.
 
-- 상태: 시안(2026-11-29 승호 「시안대로」), 판 1 계산(`WorkplanData.psm1`), 판 2 업무 탭 틀, 판 3 화면(`Workplan.psm1` · `WorkplanDoc.psm1` · `WorkplanSide.psm1`)와 판 4 docx 만들기(`WorkplanDocx.psm1`)까지 있습니다. 시안과 다르게 만든 것은 아래 「화면에서 정한 것」에 있습니다.
+- 상태: 시안(2026-11-29 승호 「시안대로」), 판 1 계산(`WorkplanData.psm1`), 판 2 업무 탭 틀, 판 3 화면(`Workplan.psm1` · `WorkplanDoc.psm1` · `WorkplanSide.psm1`)와 판 4 docx 만들기(`WorkplanDocx.psm1`), 찾아 바꾸기(`WorkplanFind.psm1`)까지 있습니다. 시안과 다르게 만든 것은 아래 「화면에서 정한 것」에 있습니다.
 - 함께 볼 것: 지금 업무 탭은 [업무 탭 설계](workflows-design.md), 저장 공통 규칙은 [일정 · 근태 데이터 설계 1장](schedule-attendance-design.md#1-공통-규칙-모든-저장소-파일), 탭을 더하는 법은 [WPF README](../../apps/WorkTool/wpf/README.md#탭애드온-더하기--빼기)에 있습니다.
 
 ## 용어
@@ -97,6 +97,7 @@ addons/workflows/
     WorkplanDocx.psm1   계획서 → docx 바이트 (화면 없음, zip과 XML만)
     Workplan.psm1       목록 · 저장 · 실행 취소 · 등록
     WorkplanDoc.psm1    문서와 고치는 칸
+    WorkplanFind.psm1   찾아 바꾸기 막대
     WorkplanSide.psm1   오른쪽 카드 (확인 · 단계 목차)
     Test-Workplan.ps1   계산 검사
     Test-WorkplanDocx.ps1  docx 검사
@@ -224,9 +225,25 @@ addons/workflows/
 - 항목을 누르면 문서의 그 자리로 갑니다. 자리 이름은 `기본`(표지의 칸) 또는 `3단계`입니다.
 - 오른쪽 `확인` 옆 숫자는 오류와 경고를 합친 건수입니다. 걸린 것이 없는 확인은 줄을 두지 않습니다. 다만 맨 위 작업 일자 줄은 늘 두고, 날짜 확인이 모두 깨끗하면 `날짜`(날짜 자리표 수), 참조가 깨끗하면 `단계 참조`(단계 자리표 수) 줄을 둡니다.
 
+## 찾아 바꾸기
+
+계획서 하나 안에서 찾고 바꿉니다. 쓰는 때는 `SRV-02` 계획서를 복사해 `SRV-03`용으로 고칠 때처럼 장비 이름 · IP를 빠짐없이 바꿀 때입니다.
+
+1. 여는 법: Ctrl+F(찾기), Ctrl+H(바꾸기), F3, `더 보기`의 `찾아 바꾸기`. 막대의 모양과 키는 메모의 찾기 막대와 같습니다(공통 부품 `core/Ui.psm1` `New-WtFindBar`). 열린 칸은 닫아 저장하고, 칸에서 고른 한 줄 글이 있으면 그 글을 그 칸부터 찾습니다.
+2. 찾는 곳: 화면에 보이는 모든 칸(제목 · 기본 정보 · 단계의 구간 · 이름 · 줄 · 담당 · 중단 및 원복). 작업 일자와, 기타가 아닐 때의 기타 내용은 뺍니다.
+   - 저장한 글이 기준입니다. 자리표(`{작업일8}` · `{단계:…}`) 안은 찾지 않고, 자리표에 걸친 자리도 세지 않습니다. 자리표를 쓰지 않는 제목 · 담당에서는 중괄호도 글입니다.
+   - 줄 안에서만 찾습니다. 정규식의 `^` · `$`는 줄의 처음 · 끝이고, 길이 0인 일치는 세지 않습니다. 시간 한도는 모두 합쳐 500ms입니다.
+3. 표시: 찾은 자리는 모두 옅게, 지금 자리는 진한 바탕에 밑줄입니다. 다음 · 이전은 화면 순서이고 끝이면 처음으로 돕니다. 칸은 열지 않고 그 줄이 보이게 스크롤합니다. 그 단계를 고른 단계로 합니다. 120ms 멈추면 찾고, 보이는 칸부터 칠한 뒤 나머지는 한가할 때 나눠 칠합니다.
+4. 바꾸기: 하나씩은 지금 자리를 바꾸고 다음으로 갑니다(한 번이 실행 취소 하나). `모두 바꾸기`는 통째로 실행 취소 하나이고, 알림 줄에 `12곳을 바꿨습니다.` + `실행 취소`를 둡니다. 바꾼 뒤 저장하고 확인을 다시 돌립니다.
+   - 바꾸면 자리표(고치는 칸의 `{1단계}` 글도)가 새로 생기거나 깨지는 곳은 그대로 두고 수를 알립니다.
+   - 줄의 `command` 표시와 모르는 칸은 남습니다. 바꿀 글의 줄바꿈은 빈칸으로 잇습니다. 이미 같은 글인 곳은 세지 않습니다.
+   - 정규식의 바꿀 글은 메모와 같습니다(`$1` · `${이름}` · `$$` · `\1`~`\9` · `\t` · `\\`).
+5. 계획서를 고치거나 다른 계획서를 열거나 다른 곳에서 바뀌면 다시 세고 칠합니다. 보던 자리가 남아 있으면 그 자리에 있습니다. 고칠 수 없는 계획서는 바꾸기만 비활성입니다.
+6. Esc로 닫으면 찾던 칸에 포커스가 갑니다. 대소문자 구분 · 정규식은 메모와 따로 기억합니다(`workplan.find.case` · `workplan.find.regex`).
+
 ## docx 만들기
 
-앱이 .NET만으로 docx를 직접 씁니다. 업무 PC에서 Word 자동화(COM)가 안 되는 것을 확인했고, 승호가 「Word를 안 열고 저장만」으로 정했습니다(2026-11-30). Word를 켜지 않고, 만든 뒤에도 저절로 열지 않습니다.
+앱이 .NET만으로 docx를 직접 씁니다. 업무 PC에서 Word 자동화(COM)가 안 되는 것을 확인했고, 승호가 「Word를 안 열고 저장만」으로 정했습니다(2026-11-30). Word를 켜지 않고, 만든 뒤에도 저절로 열지 않습니다. 업무 PC에서 .NET으로 docx · pptx · xlsx 파일이 만들어지는 것은 `scripts/office/New-OfficeTestFile.ps1`로 확인했습니다(2026-11-30).
 
 1. 작업 일자가 없을 때, 못 읽은 글이 남아 있을 때, 없는 단계를 가리킬 때, 고칠 수 없는 계획서일 때는 버튼이 비활성이고 이유는 툴팁입니다.
 2. 작업 일자가 오늘보다 앞이거나 다른 오류가 남아 있으면 묻습니다. 경고는 묻지 않습니다.
@@ -275,6 +292,7 @@ addons/workflows/
 | `Set-WtWorkplanAllowed` · `Convert-WtWorkplanIssue` · `Test-WtWorkplanConvert` | `괜찮음` · `모두 작업 일자로` · `모두 잇기` · 바꿀 것이 있는지(복사 없이) |
 | `Get-WtWorkplanFileName -Plan -Existing` | docx 이름과 `n`, 번호 앞 이름(`Stem`) · 이미 쓴 가장 큰 번호(`After`) |
 | `ConvertTo-WtWorkplanDocx -Plan` | docx 바이트 (`WorkplanDocx.psm1`, 나눠 만들기는 `New-WtWorkplanDocxBuild`) |
+| `Find-WtWorkplanText -Plan -Query` · `Set-WtWorkplanText -Plan -Hits -Text` · `Get-WtWorkplanFindKeys` | 찾은 자리 `{ Key, Line, Start, Length, Match }`(화면 순서) · 바꾼 계획서와 `{ Keys, Changed, Skipped }` · 찾는 칸의 차례 |
 | `Merge-WtWorkplan -Base -Mine -Theirs` | 두 곳에서 고친 것을 칸마다 합침. 같은 칸이면 내 것, 자리는 `Conflicts`. `builds` · `allowed`는 양쪽이 더한 것을 모두 남김 (판 3) |
 | `Find-WtWorkplanEditTokens` · `ConvertTo-WtWorkplanEditOffset` | 고치는 글의 자리표 자리, 저장한 글의 자리 → 고치는 글의 자리 (판 3) |
 | `Get-WtWorkplanEditMoves` · `Move-WtWorkplanEditObjects` | 단계 순서가 바뀐 뒤 열린 글에서 다시 쓸 번호, 글을 고치는 대로 줄마다 든 명령 표시를 옮김 (판 3) |
@@ -304,5 +322,5 @@ addons/workflows/
 ## 아직 모르는 것
 
 - 업무 PC에서 앱이 쓴 docx에 DRM이 어떻게 걸리는지, Word 2016에서 모양이 같은지.
-- 고치는 칸의 자리표 바탕 · `@` 메뉴가 실제 한글 조합과 함께 매끄러운지. 검사와 노트북 조작 도구는 조합을 거치지 않아 손으로 쳐 봐야 합니다.
+- 고치는 칸의 자리표 바탕이 실제 한글 조합과 함께 매끄러운지. 칸에 치는 한글(첫 글자 · 확정 · 다른 화면에 다녀오기)은 노트북에서 실제 키보드와 한/영 키로 확인했습니다(2026-11-30).
 - 8GB 업무 PC에서의 속도.
