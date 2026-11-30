@@ -129,11 +129,7 @@ function New-WtPlanDocument([hashtable]$On) {
     $grip.Add_DragStarted({ param($s, $e) Start-WtPlanDrag ([string]$s.Tag) })
     $grip.Add_DragDelta({ Move-WtPlanDrag ([System.Windows.Input.Mouse]::GetPosition($script:doc.Over).Y) })
     $grip.Add_DragCompleted({ param($s, $e) Stop-WtPlanDrag -Cancel:$e.Canceled })
-    $root.Add_PreviewKeyDown({
-            param($s, $e)
-            if ($script:doc.Drag -and $e.Key -eq 'Escape') { $script:doc.Grip.CancelDrag(); $e.Handled = $true; return }
-            Open-WtPlanTyped $(if ($e.Key -eq 'ImeProcessed') { $e.ImeProcessedKey } else { $e.Key }) (Get-WtKeyModifiers) $e.OriginalSource
-        })
+    $root.Add_PreviewKeyDown({ param($s, $e) if ($script:doc.Drag -and $e.Key -eq 'Escape') { $script:doc.Grip.CancelDrag(); $e.Handled = $true } })
     $root.Add_KeyDown({ param($s, $e) if (Invoke-WtPlanDocKey $e.Key $e.SystemKey (Get-WtKeyModifiers) $e.OriginalSource) { $e.Handled = $true } })
     $root.Add_GotKeyboardFocus({
             param($s, $e)
@@ -697,24 +693,11 @@ function Get-WtPlanHit($Cell, [System.Windows.Point]$Point) {
     @{ Line = $line; Offset = $offset; Kind = $kind; Start = $start; Length = $length; Over = $null -ne $best.Block.GetPositionFromPoint($best.Point, $false) }
 }
 
-# Shift 말고 다른 키를 같이 눌렀는지(글이 아니라 단축키다)
-function Test-WtPlanCommand($Modifiers) { [bool]([int]$Modifiers -band -bnot [int][System.Windows.Input.ModifierKeys]::Shift) }
-
 # 보는 칸(단추)이면 그 칸
 function Get-WtPlanButtonCell($Element) { if ($Element -is [System.Windows.Controls.Button] -and $Element.Tag -is [hashtable] -and $Element.Tag.ContainsKey('Slot')) { $Element.Tag } }
 
-# 보는 칸에 포커스가 있는 채 글자를 치면 그 칸을 열어 둔다. 키는 처리했다고 하지 않는다: 그 글자(한글이면 조합의 첫 글자)가 방금 열린 칸에 들어간다
-function Open-WtPlanTyped($Key, $Modifiers, $Source) {
-    if ($script:doc.Edit -or $script:doc.ReadOnly -or (Test-WtPlanCommand $Modifiers)) { return }
-    $cell = Get-WtPlanButtonCell $Source
-    if (-not $cell) { return }
-    $code = [int]$Key   # 글자 · 숫자 · 숫자판 · 기호. 스페이스는 단추가 받아 칸을 연다
-    $types = foreach ($range in @('D0', 'Z'), @('NumPad0', 'Divide'), @('Oem1', 'Oem102')) { if ($code -ge [int][System.Windows.Input.Key]$range[0] -and $code -le [int][System.Windows.Input.Key]$range[1]) { $true } }
-    if ($types) { [void](Open-WtPlanCell $cell.Key -At $(if ($cell.Kind -eq 'date') { 'all' })) }
-}
-
 # 지금 포커스 이동이 Tab(Shift+Tab)으로 온 것인지. 검사가 바꿔 끼운다
-function Test-WtPlanTabbed { [System.Windows.Input.Keyboard]::IsKeyDown([System.Windows.Input.Key]::Tab) -and -not (Test-WtPlanCommand (Get-WtKeyModifiers)) }
+function Test-WtPlanTabbed { [System.Windows.Input.Keyboard]::IsKeyDown([System.Windows.Input.Key]::Tab) -and -not ([int](Get-WtKeyModifiers) -band -bnot [int][System.Windows.Input.ModifierKeys]::Shift) }
 
 # 요소가 고치는 칸(과 그 칸의 메뉴 · 달력 · 자동 완성) 안인지
 function Test-WtPlanInside($Element, $Session) {

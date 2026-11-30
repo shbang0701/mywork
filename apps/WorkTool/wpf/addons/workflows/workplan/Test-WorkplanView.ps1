@@ -1971,29 +1971,6 @@ try {
         & $docMod { $script:testTab = $false }
     } finally { & $docMod { Set-Item function:script:Test-WtPlanTabbed $script:realTabbed } }
     Assert-WtTest 'WPF Tab: 어느 방향이든 칸에 들어오면 바로 고치는 칸이 열리고, 코드가 준 포커스 · 읽기 전용은 그대로다' ($tabbed -ceq 'a1b2/time:True b2c3/body:True title:True -' -and $tabLocked -ceq '-' -and $fromPhase -ceq 'a1b2/time' -and $tabEnd -ceq 'True|False|True|False|4|True|True') "$tabbed / $tabLocked / $fromPhase / $tabEnd"
-    # 보는 칸에 포커스가 있는 채 글자를 치면 그 칸이 열리고, 그 글자가 들어간다
-    Reset-WtTestRest; $doc = Get-WtTestDoc
-    Set-WtTestCell 'reason' '처음 글'; Set-WtTestCell 'impact' '[   ]'
-    # 실제 차례: 누름(PreviewKeyDown)이 먼저 오고 글자는 그때 포커스가 있는 곳에 들어간다
-    $typeOn = {
-        param($cellKey, $key, $text, $mods, [bool]$ime)
-        $button = (Get-WtTestDoc).Cells[$cellKey].Button; [void]$button.Focus()
-        Set-WtTestMods $(if ($mods) { $mods } else { 'None' })
-        $e = [System.Windows.Input.KeyEventArgs]::new([System.Windows.Input.Keyboard]::PrimaryDevice, $hosts[-1].Source, 0, [System.Windows.Input.Key]$key)
-        if ($ime) { [void][System.Windows.Input.KeyEventArgs].GetMethod('MarkImeProcessed', [System.Reflection.BindingFlags]'NonPublic,Instance').Invoke($e, @()) }
-        $e.RoutedEvent = [System.Windows.Input.Keyboard]::PreviewKeyDownEvent
-        $button.RaiseEvent($e); Set-WtTestMods
-        $open = (Get-WtTestDoc).Edit
-        if (-not $open) { return "-$(if ($e.Handled) { '!' })" }
-        if ($text) { [void][System.Windows.Input.TextCompositionManager]::StartComposition([System.Windows.Input.TextComposition]::new([System.Windows.Input.InputManager]::Current, [System.Windows.Input.Keyboard]::FocusedElement, $text)); Sync-WtTestView 1 }
-        "$($open.Cell.Key)=$($open.Box.Text)$(if ($e.Handled) { '!' })"; Close-WtTestCell
-    }
-    $typed = @((& $typeOn 'reason' 'R' 'r'), (& $typeOn 'reason' 'R' '가' '' $true), (& $typeOn 'impact' 'Oem4' '['), (& $typeOn 'date' 'D2' '2026-12-05'), (& $typeOn 'b2c3/who' 'NumPad1' '1'), (& $typeOn 'b2c3/body' 'G' 'ㅎ' 'Shift'))
-    $notTyped = @((& $typeOn 'reason' 'R' '' 'Control'), (& $typeOn 'reason' 'R' '' 'Alt'), (& $typeOn 'reason' 'F5'), (& $typeOn 'reason' 'Down'), (& $typeOn 'reason' 'HangulMode' '' '' $true), (& $typeOn 'reason' 'LeftShift'), (& $typeOn 'reason' 'Escape'))
-    & $docMod { $script:doc.ReadOnly = $true }; $notTyped += & $typeOn 'reason' 'R'; & $docMod { $script:doc.ReadOnly = $false }
-    Assert-WtTest 'WPF 글자: 보는 칸에 포커스가 있는 채 치면 그 칸이 열리고 글 끝에 들어간다(한글 조합 포함). 빈칸 · 날짜는 바뀌고, 다른 키는 열지 않는다' (
-        ($typed -join ' / ') -ceq "reason=처음 글r / reason=처음 글r가 / impact=[ / date=2026-12-05 / b2c3/who=작업 담당1 / b2c3/body=서비스 정지`r`nsystemctl status app`r`n비정상 시 {1단계} 복구ㅎ" -and ($notTyped -join '') -ceq '--------') "$($typed -join ' / ') / $($notTyped -join '')"
-
     # 작업 구분이 Tab 차례에 들고 Space로 고른다
     Reset-WtTestRest; $doc = Get-WtTestDoc
     [void](Open-WtTestCell 'dept'); [void](Send-WtTestKey 'Tab'); $kindFocus = "$($doc.Kinds[0].IsKeyboardFocused)|$($null -eq $doc.Edit)"
