@@ -2,6 +2,7 @@
 # 보안 문서 · 계정 엑셀처럼 툴에 옮기면 안 되는 파일도 여기서 원본을 바로 연다. 파일 내용은 읽거나 저장하지 않는다.
 # 설정(데이터 폴더의 settings.json, 저장소에 올라가지 않음):
 #   docs.roots  트리 맨 위 폴더들 · docs.pins  즐겨찾기(파일 · 폴더 경로) · docs.last  마지막으로 본 폴더
+# 같은 폴더를 다시 읽을 때(탭에 다시 들어옴 · 새로 고침)는 있던 목록 · 트리를 그대로 두고, 다 읽으면 바뀐 줄만 바꾼다. 못 읽으면 옛 목록을 두지 않는다
 # 단축키(문서 화면 안): Enter 열기 · Alt+↑ 위 폴더 · F5 새로 고침 · Ctrl+F 이름으로 필터링
 
 $ErrorActionPreference = 'Stop'
@@ -9,6 +10,7 @@ $ErrorActionPreference = 'Stop'
 $script:ui = @{}
 $script:current = $null      # 오른쪽에 보이는 폴더 경로. '*' = 즐겨찾기
 $script:entries = @()
+$script:shownPath = ''       # entries를 읽어 온 폴더. 읽는 중 · 읽지 못함 · 취소면 빈 글
 $script:selecting = $false   # 코드로 트리를 고르는 중
 $script:jobs = [System.Collections.Generic.List[object]]::new()
 $script:pending = [ordered]@{}
@@ -195,6 +197,7 @@ function Open-WtDocArgs($OpenArgs) {
             param($work)
             if ($work.State -ne 'done' -or -not $work.Result) { return }
             $script:shortcutEntry = New-WtDocEntry $work.Result
+            $script:ui.Filter.Text = ''   # 같은 폴더면 찾던 글이 남아 있다. 걸러져 있으면 그 줄을 고를 수 없다
             Show-WtDocFolder (Split-Path $script:shortcutEntry.Path -Parent) -SelectTree
             Complete-WtDocShortcutSelection
         })
@@ -234,24 +237,26 @@ $script:worker = {
     } catch { @{ Items = @(); Error = $_.Exception.InnerException.Message ?? $_.Exception.Message } }
 }
 
-function Start-WtDocRequest([string]$Key, [string]$Action, [string]$Path = '', $Context = $null) {
+# -Again: 펼쳐 둔 폴더를 다시 읽는 것 (Test-WtDocJobSlot)
+function Start-WtDocRequest([string]$Key, [string]$Action, [string]$Path = '', $Context = $null, [switch]$Again) {
     $script:stopping = $false
     foreach ($job in $script:jobs) { if ($job.Key -eq $Key) { $job.Request.Cancel.Value = $true } }
     if ($Key -notin 'folder', 'home' -and -not $script:pending.Contains($Key) -and $script:pending.Count -ge 32) { return $false }
     $request = @{ Action = $Action; Path = $Path; Pins = @(Get-WtSetting 'docs.pins'); Cancel = [hashtable]::Synchronized(@{ Value = $false }) }
     if ($Key -eq 'home') { $request.Pins = @($request.Pins | Select-Object -First 6) }
-    $script:pending[$Key] = @{ Key = $Key; Request = $request; Context = $Context; Generation = $script:treeGeneration }
+    $script:pending[$Key] = @{ Key = $Key; Request = $request; Context = $Context; Generation = $script:treeGeneration; Again = [bool]$Again }
     Start-WtDocJobs
     $true
 }
 
 # 응답 없는 공유 폴더를 기다리느라 다른 조회가 막히지 않게, 취소했거나 새 요청으로 바뀐 조회는 자리를 차지하지 않는다.
-# 폴더 · 홈 즐겨찾기는 하나씩, 트리는 둘까지 실행한다. 취소한 것까지 합쳐 8개가 돌고 있으면 끝나기를 기다린다.
-function Test-WtDocJobSlot([string]$Key) {
+# 폴더 · 홈 즐겨찾기는 하나씩, 트리는 둘까지 실행한다. 트리 다시 읽기(Again)는 도는 트리 조회가 없을 때만 시작해 새로 펼친 폴더의 자리를 남긴다.
+# 취소한 것까지 합쳐 8개가 돌고 있으면 끝나기를 기다린다.
+function Test-WtDocJobSlot([string]$Key, [bool]$Again = $false) {
     if ($script:jobs.Count -ge 8) { return $false }
     $active = @($script:jobs | Where-Object { -not $_.Request.Cancel.Value })
     if ($Key -in 'folder', 'home') { return -not @($active | Where-Object Key -eq $Key).Count }
-    @($active | Where-Object { $_.Key -notin 'folder', 'home' }).Count -lt 2
+    @($active | Where-Object { $_.Key -notin 'folder', 'home' }).Count -lt $(if ($Again) { 1 } else { 2 })
 }
 
 # 조회 하나는 화면 밖 작업 하나(core\Work.psm1)다. 끝나면 Complete-WtDocJob이 화면 스레드에서 결과를 넣는다
@@ -259,8 +264,9 @@ function Start-WtDocJobs {
     if ($script:stopping) { return }
     $keys = @(@('folder', 'home') | Where-Object { $script:pending.Contains($_) }) + @($script:pending.Keys | Where-Object { $_ -notin 'folder', 'home' })
     foreach ($key in $keys) {
-        if (-not $script:pending.Contains($key) -or -not (Test-WtDocJobSlot $key)) { continue }
-        $job = $script:pending[$key]; $script:pending.Remove($key)
+        $job = $script:pending[$key]
+        if (-not $job -or -not (Test-WtDocJobSlot $key ([bool]$job.Again))) { continue }
+        $script:pending.Remove($key)
         $script:jobs.Add($job)
         if (-not $script:workerFunctions) {
             $script:workerFunctions = @(Get-Command Get-WtDocKind, Get-WtDocIcon, Format-WtDocSize, New-WtDocEntry, Get-WtDocEntries, Get-WtDocSubfolders, Get-WtDocPinEntries)
@@ -307,13 +313,15 @@ function Set-WtDocResult($Job, $Result) {
                 Show-WtDocFolder $fallback.To -SelectTree
                 return
             }
-            $script:entries = @($Result.Items)
+            $again = -not $Result.Error -and (Test-WtDocSamePath $script:shownPath $script:current)
+            $script:entries = @(if ($again) { Join-WtDocEntries @($Result.Items) } else { $Result.Items })
+            $script:shownPath = if ($Result.Error) { '' } else { $script:current }
             $script:ui.Loading = $false
             $script:ui.Error = if ($Result.Error) { "폴더를 열지 못했습니다. $($Result.Error)" } else { $null }
             if (-not $Result.Error -and $script:current -ne '*') {
                 try { Set-WtSetting 'docs.last' $script:current } catch { $script:ui.Error = '마지막 위치를 저장하지 못했습니다. 폴더 쓰기 권한을 확인하세요.' }
             }
-            Update-WtDocList
+            Update-WtDocList -Keep:$again
             Complete-WtDocShortcutSelection
         }
         'home' {
@@ -331,15 +339,21 @@ function Set-WtDocResult($Job, $Result) {
         default {
             if ($Job.Generation -ne $script:treeGeneration) { return }
             $node = $Job.Context
-            $node.Items.Clear()
+            for ($i = $script:treeBatches.Count - 1; $i -ge 0; $i--) { if ([object]::ReferenceEquals($script:treeBatches[$i].Node, $node)) { $script:treeBatches.RemoveAt($i) } }
             if ($Result.Error) {
-                $node.Tag.Loading = $false; [void]$node.Items.Add('읽지 못했습니다. 접었다 다시 펼치세요.'); $node.ToolTip = $Result.Error
+                Set-WtDocNodes $node.Items @()
+                $node.Tag.Loaded = $false; $node.Tag.Loading = $false; $node.Tag.Stale = $false
+                [void]$node.Items.Add('읽지 못했습니다. 접었다 다시 펼치세요.'); $node.ToolTip = $Result.Error
                 if ([object]::ReferenceEquals($node, $script:treeWaitNode)) { $script:treeWaitNode = $null; $script:treeTarget = $null }
                 return
             }
+            $paths = @($Result.Items)
+            Set-WtDocNodes $node.Items $paths
+            $node.ToolTip = $node.Tag.Path
+            if ($node.Tag.Loaded -and $node.Items.Count -eq $paths.Count) { Complete-WtDocNode $node; return }   # 다시 읽었는데 그대로다(빠진 것만 있다)
             $node.Tag.Loading = $true
-            [void]$node.Items.Add('불러오는 중…')
-            $script:treeBatches.Add(@{ Node = $node; Paths = @($Result.Items); Index = 0; Generation = $Job.Generation })
+            if (-not $node.Tag.Loaded) { [void]$node.Items.Add('불러오는 중…') }
+            $script:treeBatches.Add(@{ Node = $node; Paths = $paths; Index = 0; Generation = $Job.Generation })
             Request-WtDocTreeBatch
         }
     }
@@ -363,17 +377,45 @@ function Complete-WtDocTreeBatch {
     $added = 0
     while ($batch.Index -lt $batch.Paths.Count -and $added -lt $budget.Items) {
         $path = $batch.Paths[$batch.Index]
-        [void]$node.Items.Add((New-WtDocTreeItem (Split-Path $path -Leaf) $path 0xE8B7))
-        $batch.Index++; $added++
+        # 앞은 이미 맞췄다. 있던 줄이면 지나가고, 새 폴더면 그 자리에 끼운다
+        if ($batch.Index -ge $node.Items.Count -or $node.Items[$batch.Index].Tag.Path -cne $path) { $node.Items.Insert($batch.Index, (New-WtDocTreeItem (Split-Path $path -Leaf) $path 0xE8B7)); $added++ }
+        $batch.Index++
         if ($watch.ElapsedMilliseconds -ge $budget.Milliseconds) { break }
     }
     if ($batch.Index -eq $batch.Paths.Count) {
-        $node.Tag.Loaded = $true; $node.Tag.Loading = $false
         $script:treeBatches.RemoveAt(0)
-        # 찾아가던 길의 폴더를 다 읽었을 때만 이어서 찾는다. 다른 폴더를 펼쳐도 선택 · 스크롤 · 접어 둔 폴더를 건드리지 않는다
-        if ($script:treeTarget -and [object]::ReferenceEquals($node, $script:treeWaitNode)) { Select-WtDocTreePath $script:treeTarget }
-    } else { [void]$node.Items.Add('불러오는 중…') }
+        Complete-WtDocNode $node
+    } elseif (-not $node.Tag.Loaded) { [void]$node.Items.Add('불러오는 중…') }
     Request-WtDocTreeBatch
+}
+
+# 폴더 하나의 하위 폴더를 다 맞췄다
+function Complete-WtDocNode($Node) {
+    $Node.Tag.Loaded = $true; $Node.Tag.Loading = $false; $Node.Tag.Stale = $false
+    # 찾아가던 길의 폴더를 다 읽었을 때만 이어서 찾는다. 다른 폴더를 펼쳐도 선택 · 스크롤 · 접어 둔 폴더를 건드리지 않는다
+    if ($script:treeTarget -and [object]::ReferenceEquals($Node, $script:treeWaitNode)) { Select-WtDocTreePath $script:treeTarget }
+}
+
+<#
+트리 줄(하위 폴더 · 맨 위 폴더)에서 목록에 없는 것과 안내 글을 뺀다. 남은 것의 순서가 목록과 다르면 모두 뺀다(뺀 것은 부른 쪽이 다시 끼운다).
+고른 줄이 빠지면 WPF가 위 폴더 · 첫 줄을 대신 고르는데, 사용자가 고른 것이 아니므로 열지 않고 고른 것이 없게 둔다(그 줄을 눌러 열 수 있다)
+#>
+function Set-WtDocNodes($Items, [string[]]$Paths, [int]$From = 0) {
+    $tree = $script:ui.Tree
+    $selected = $tree.SelectedItem
+    $want = [System.Collections.Generic.HashSet[string]]::new([string[]]$Paths)
+    $busy = $script:selecting; $script:selecting = $true
+    try {
+        for ($i = $Items.Count - 1; $i -ge $From; $i--) { if ($Items[$i] -is [string] -or -not $want.Contains($Items[$i].Tag.Path)) { $Items.RemoveAt($i) } }
+        $at = 0
+        for ($i = $From; $i -lt $Items.Count; $i++) {
+            while ($at -lt $Paths.Count -and $Paths[$at] -cne $Items[$i].Tag.Path) { $at++ }
+            if ($at -ge $Paths.Count) { while ($Items.Count -gt $From) { $Items.RemoveAt($Items.Count - 1) }; break }
+            $at++
+        }
+        $now = $tree.SelectedItem
+        if ($selected -and $now -is [System.Windows.Controls.TreeViewItem] -and -not [object]::ReferenceEquals($now, $selected)) { $now.IsSelected = $false }
+    } finally { $script:selecting = $busy }
 }
 
 # 끝낼 때: 남은 조회는 기다리지 않고 버린다. 응답 없는 공유 폴더의 OS 요청은 돌아오지 않을 수 있기 때문이다
@@ -394,6 +436,7 @@ function Cancel-WtDocFolder {
     $script:pending.Remove('folder')
     foreach ($job in $script:jobs) { if ($job.Key -eq 'folder') { $job.Request.Cancel.Value = $true } }
     $script:ui.Loading = $false; $script:ui.Error = '조회를 취소했습니다. 새로 고침으로 다시 시도하세요.'
+    $script:entries = @(); $script:shownPath = ''   # 다시 읽다 취소했으면 옛 목록을 지금 것처럼 두지 않는다
     Update-WtDocList
 }
 
@@ -436,7 +479,7 @@ function New-WtDocTreeItem([string]$Label, [string]$Path, [int]$Icon, [switch]$L
     [void](Add-WtChild $row $name)
     $ti.Header = $row
     $ti.ToolTip = $Path
-    $ti.Tag = @{ Path = $Path; Loaded = [bool]$Leaf; Loading = $false }
+    $ti.Tag = @{ Path = $Path; Loaded = [bool]$Leaf; Loading = $false; Stale = $false }
     if (-not $Leaf) { [void]$ti.Items.Add('…') }   # 펼칠 때 하위 폴더를 읽는다
     $ti.Add_Expanded({
             param($s, $e)
@@ -446,8 +489,29 @@ function New-WtDocTreeItem([string]$Label, [string]$Path, [int]$Icon, [switch]$L
 }
 
 function Expand-WtDocNode($Node) {
-    if ($Node.Tag.Loaded -or $Node.Tag.Loading) { return }
+    if ($Node.Tag.Loaded) { Read-WtDocNodes @($Node); return }   # 접어 둔 동안 다시 읽지 않은 것
+    if ($Node.Tag.Loading) { return }
     $Node.Tag.Loading = Start-WtDocRequest "tree:$($Node.Tag.Path)" 'tree' $Node.Tag.Path $Node
+}
+
+# 읽어 둔 폴더를 모두 다시 읽을 것으로 표시한다. 하위 폴더가 없어 펼칠 것이 없던 폴더는 처음처럼 펼칠 수 있게 한다
+function Set-WtDocStale($Nodes) {
+    foreach ($node in @($Nodes)) {
+        if ($node -isnot [System.Windows.Controls.TreeViewItem] -or -not $node.Tag.Loaded -or $node.Tag.Path -eq '*') { continue }
+        if ($node.Items.Count -or $node.IsExpanded) { $node.Tag.Stale = $true; Set-WtDocStale $node.Items }
+        else { $node.Tag.Loaded = $false; [void]$node.Items.Add('…') }
+    }
+}
+
+# 다시 읽을 폴더 · 읽지 못했던 폴더를 뒤에서 읽는다(있던 줄은 그대로 두고 다 읽으면 바뀐 줄만 바꾼다). 접어 둔 폴더는 펼칠 때 읽는다
+function Read-WtDocNodes($Nodes) {
+    foreach ($node in @($Nodes)) {
+        if ($node -isnot [System.Windows.Controls.TreeViewItem] -or -not $node.IsExpanded -or $node.Tag.Path -eq '*') { continue }
+        $tag = $node.Tag
+        if (-not $tag.Loaded) { Expand-WtDocNode $node; continue }
+        if ($tag.Stale -and -not $tag.Loading) { $tag.Loading = Start-WtDocRequest "tree:$($tag.Path)" 'tree' $tag.Path $node -Again }
+        Read-WtDocNodes $node.Items
+    }
 }
 
 function Get-WtDocRootLabel([string]$Path) {
@@ -455,30 +519,48 @@ function Get-WtDocRootLabel([string]$Path) {
     if ($leaf) { $leaf } else { $Path }
 }
 
+# 트리를 지금 맨 위 폴더 목록에 맞춘다. 있던 줄은 다시 만들지 않는다(펼침 · 선택 · 스크롤).
+# 펼쳐 둔 폴더는 이어서 부르는 Show-WtDocFolder -SelectTree가 파일 목록을 먼저 시킨 다음 다시 읽는다
 function Update-WtDocTree {
-    $script:treeGeneration++
     $script:treeTarget = $null; $script:treeWaitNode = $null
+    # 하던 트리 조회는 버리고 필요한 것만 다시 시킨다. 응답 없는 공유 폴더가 돌아왔을 때 옛 조회를 기다리지 않는다
+    foreach ($key in @($script:pending.Keys)) { if ($key.StartsWith('tree:')) { if ($script:pending[$key].Context) { $script:pending[$key].Context.Tag.Loading = $false }; $script:pending.Remove($key) } }
+    foreach ($job in $script:jobs) { if ($job.Request.Action -eq 'tree') { $job.Request.Cancel.Value = $true; if ($job.Context) { $job.Context.Tag.Loading = $false }; $job.Context = $null } }
+    foreach ($batch in $script:treeBatches) { $batch.Node.Tag.Loading = $false }
     $script:treeBatches.Clear()
-    foreach ($key in @($script:pending.Keys)) { if ($key.StartsWith('tree:')) { $script:pending.Remove($key) } }
-    foreach ($job in $script:jobs) { if ($job.Request.Action -eq 'tree') { $job.Request.Cancel.Value = $true; $job.Context = $null } }
     $tree = $script:ui.Tree
-    $tree.Items.Clear()
-    [void]$tree.Items.Add((New-WtDocTreeItem '즐겨찾기' '*' 0xE734 -Leaf))
-    foreach ($r in (Get-WtDocRoots)) { [void]$tree.Items.Add((New-WtDocTreeItem (Get-WtDocRootLabel $r) $r 0xE8B7)) }
-    $script:ui.RemoveRoot.IsEnabled = $false
+    if (-not $tree.Items.Count) {
+        $script:treeGeneration++   # 새 화면: 앞 화면의 줄에 온 결과는 버린다
+        [void]$tree.Items.Add((New-WtDocTreeItem '즐겨찾기' '*' 0xE734 -Leaf))
+    }
+    $roots = @(Get-WtDocRoots)
+    Set-WtDocNodes $tree.Items $roots 1
+    for ($i = 0; $i -lt $roots.Count; $i++) {
+        if ($i + 1 -ge $tree.Items.Count -or $tree.Items[$i + 1].Tag.Path -cne $roots[$i]) { $tree.Items.Insert($i + 1, (New-WtDocTreeItem (Get-WtDocRootLabel $roots[$i]) $roots[$i] 0xE8B7)) }
+    }
+    Set-WtDocStale $tree.Items
+    $node = $tree.SelectedItem
+    $script:ui.RemoveRoot.IsEnabled = [bool]($node -and $node.Parent -is [System.Windows.Controls.TreeView] -and $node.Tag.Path -ne '*')
 }
 
 # 트리에서 경로에 맞는 항목을 펼쳐 찾아 고른다. 아직 읽지 않은 폴더를 만나면 읽은 뒤 이어서 찾는다
 function Select-WtDocTreePath([string]$Path) {
-    $script:treeTarget = $Path
+    $script:treeTarget = $null
     $script:treeWaitNode = $null
+    # 이미 고른 폴더면 그대로 둔다(펼침 · 스크롤)
+    $selected = $script:ui.Tree.SelectedItem
+    if ($selected -is [System.Windows.Controls.TreeViewItem] -and (Test-WtDocSamePath $selected.Tag.Path $Path)) { return }
+    $script:treeTarget = $Path
     $items = $script:ui.Tree.Items
     $found = $null
     if ($Path -eq '*') { $found = $items[0] }
     else {
         foreach ($step in (Get-WtDocChain (Get-WtDocRoots) $Path)) {
             $next = $items | Where-Object { $_ -is [System.Windows.Controls.TreeViewItem] -and $_.Tag.Path.TrimEnd('\') -ieq $step.TrimEnd('\') } | Select-Object -First 1
-            if (-not $next) { break }
+            if (-not $next) {
+                if ($found -and ($found.Tag.Loading -or $found.Tag.Stale)) { $script:treeWaitNode = $found }   # 다시 읽을 폴더에 새로 생긴 폴더일 수 있다
+                break
+            }
             $found = $next
             if ($step.TrimEnd('\') -ine $Path.TrimEnd('\')) {
                 Expand-WtDocNode $next; $next.IsExpanded = $true
@@ -494,22 +576,24 @@ function Select-WtDocTreePath([string]$Path) {
     }
 }
 
+function Test-WtDocSamePath([string]$A, [string]$B) { $A -and $A.TrimEnd('\') -ieq $B.TrimEnd('\') }
+
 # 오른쪽에 폴더(또는 즐겨찾기 '*')를 보여 준다. -Fallback: 이 폴더를 못 열면 대신 열 폴더
+# 보이는 폴더를 다시 읽는 것이면 읽는 동안 목록 · 찾던 글을 그대로 두고, 다른 폴더면 비운다
 function Show-WtDocFolder([string]$Path, [switch]$SelectTree, [string]$Fallback = '') {
+    $again = Test-WtDocSamePath $script:shownPath $Path
     $script:current = $Path
     $script:folderFallback = if ($Fallback) { @{ From = $Path; To = $Fallback } } else { $null }
     # 트리를 직접 고른 경우 등: 찾아가던 길이 있으면 그만둔다
     if (-not $SelectTree) { $script:treeTarget = $null; $script:treeWaitNode = $null }
-    $script:entries = @()
+    if (-not $again) { $script:entries = @(); $script:shownPath = ''; $script:ui.Filter.Text = '' }
     $script:ui.Loading = [bool]$Path
-    $script:ui.Filter.Text = ''
     $script:ui.Error = $null
     if ($Path -eq '*') {
         $script:ui.PathText.Text = '즐겨찾기'
         [void](Start-WtDocRequest 'folder' 'pins' $Path)
     } elseif (-not $Path) {
         $script:ui.PathText.Text = ''
-        $script:entries = @()
     } else {
         $script:ui.PathText.Text = Format-WtDocPathLabel (Get-WtDocRoots) $Path
         [void](Start-WtDocRequest 'folder' 'folder' $Path)
@@ -517,21 +601,78 @@ function Show-WtDocFolder([string]$Path, [switch]$SelectTree, [string]$Fallback 
     $script:ui.PathText.ToolTip = if ($Path -and $Path -ne '*') { $Path } else { $null }
     $script:ui.OpenFolder.IsEnabled = $Path -and $Path -ne '*'
     $script:ui.Up.IsEnabled = $Path -and $Path -ne '*' -and -not (@(Get-WtDocRoots) | Where-Object { $_.TrimEnd('\') -ieq $Path.TrimEnd('\') })
-    Update-WtDocList
-    if ($SelectTree) { Select-WtDocTreePath $Path }
+    if ($again) { Update-WtDocState } else { Update-WtDocList }
+    if ($SelectTree) { Select-WtDocTreePath $Path; Read-WtDocNodes $script:ui.Tree.Items }
     Wait-WtDocJob 'folder'
 }
 
-function Update-WtDocList {
+# 다시 읽은 결과에서 그대로인 항목은 보이던 객체를 쓴다(그 줄을 건드리지 않게)
+function Join-WtDocEntries([object[]]$Items) {
+    $old = [System.Collections.Generic.Dictionary[string, object]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    foreach ($entry in $script:entries) { $old[$entry.Path] = $entry }
+    foreach ($entry in $Items) {
+        $was = $null
+        if ($old.TryGetValue($entry.Path, [ref]$was) -and $was.Name -ceq $entry.Name -and $was.IsDir -eq $entry.IsDir -and $was.Missing -eq $entry.Missing -and
+            $was.Size -eq $entry.Size -and $was.Modified -eq $entry.Modified) { $was } else { $entry }
+    }
+}
+
+# 목록을 새 줄들에 맞춘다: 없어진 줄만 빼고, 바뀐 줄 · 새 줄만 넣는다. 바뀐 줄 수를 준다. 많이 바뀌었으면 손대지 않고 -1(통째로 바꾸는 것이 빠르다)
+function Sync-WtDocRows([object[]]$Rows) {
+    $shown = $script:ui.List.ItemsSource
+    if ($shown -isnot [System.Collections.ObjectModel.ObservableCollection[object]]) { return -1 }
+    $want = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    foreach ($row in $Rows) { [void]$want.Add($row.Path) }
+    $old = [System.Collections.Generic.Dictionary[string, object]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    $changed = 0
+    foreach ($row in $shown) { $old[$row.Path] = $row; if (-not $want.Contains($row.Path)) { $changed++ } }
+    foreach ($row in $Rows) { $was = $null; if (-not $old.TryGetValue($row.Path, [ref]$was) -or -not [object]::ReferenceEquals($was, $row)) { $changed++ } }
+    if ($changed -gt 200) { return -1 }
+    for ($i = $shown.Count - 1; $i -ge 0; $i--) { if (-not $want.Contains($shown[$i].Path)) { $shown.RemoveAt($i) } }
+    for ($i = 0; $i -lt $Rows.Count; $i++) {
+        $row = $Rows[$i]
+        $at = $i
+        if ($old.ContainsKey($row.Path)) { while ($at -lt $shown.Count -and $shown[$at].Path -ine $row.Path) { $at++ } } else { $at = $shown.Count }
+        if ($at -ge $shown.Count) { $shown.Insert($i, $row); continue }
+        if ($at -ne $i) { $shown.Move($at, $i); $changed++ }   # 순서가 바뀌었다
+        if (-not [object]::ReferenceEquals($shown[$i], $row)) { $shown[$i] = $row }
+    }
+    while ($shown.Count -gt $Rows.Count) { $shown.RemoveAt($shown.Count - 1) }
+    $changed
+}
+
+# -Keep: 같은 폴더를 다시 읽었다. 바뀐 줄만 바꾸고, 고른 줄과 보던 맨 위 줄을 지킨다(맨 위면 맨 위 그대로, 그 줄이 없어졌으면 그다음 줄)
+function Update-WtDocList([switch]$Keep) {
     $list = $script:ui.List
     $selected = $list.SelectedItem
     $shown = @(Find-WtDocEntry $script:entries $script:ui.Filter.Text)
-    $list.ItemsSource = $shown
-    if ($selected) { $list.SelectedItem = $shown | Where-Object Path -eq $selected.Path | Select-Object -First 1 }
-    # 비어 있을 때 · 오류일 때 안내
+    $bar = if ($Keep) { Get-WtVisualChild $list ([System.Windows.Controls.ScrollViewer]) }
+    $offset = if ($bar) { $bar.VerticalOffset } else { 0 }
+    $before = if ($offset -gt 0) { @($list.Items) }
+    $changed = if ($Keep) { Sync-WtDocRows $shown } else { -1 }
+    if ($changed -lt 0) { $list.ItemsSource = [System.Collections.ObjectModel.ObservableCollection[object]]::new([object[]]$shown) }
+    if ($selected -and -not [object]::ReferenceEquals($list.SelectedItem, $selected)) { $list.SelectedItem = $shown | Where-Object Path -eq $selected.Path | Select-Object -First 1 }
+    if ($before -and $changed) {
+        $places = [System.Collections.Generic.Dictionary[string, int]]::new([System.StringComparer]::OrdinalIgnoreCase)
+        for ($i = 0; $i -lt $shown.Count; $i++) { $places[$shown[$i].Path] = $i }
+        $top = [int][Math]::Floor($offset)
+        for ($i = $top; $i -lt $before.Count; $i++) {
+            $place = 0
+            if (-not $places.TryGetValue($before[$i].Path, [ref]$place)) { continue }
+            if ($place -ne $top) { $bar.ScrollToVerticalOffset($place) }
+            break
+        }
+    }
+    Update-WtDocState
+}
+
+# 비었을 때 · 읽는 중 · 오류의 안내와 아래 줄. 다시 읽는 동안은 있던 목록을 두고 아래 줄에 읽는 중임을 보인다
+function Update-WtDocState {
+    $shown = $script:ui.List.Items
     $msg = $null
     $action = $false
-    if ($script:ui.Loading) { $msg = '불러오는 중…' }
+    $again = $script:ui.Loading -and $shown.Count
+    if ($script:ui.Loading) { if (-not $again) { $msg = '불러오는 중…' } }
     elseif ($script:ui.Error) { $msg = $script:ui.Error }
     elseif (-not @(Get-WtDocRoots).Count -and $script:current -ne '*') { $msg = '볼 폴더를 추가하세요.'; $action = $true }
     elseif ($script:current -eq '*' -and -not $script:entries.Count) { $msg = '즐겨찾기가 없습니다. 파일을 고르고 [즐겨찾기]를 누르세요.' }
@@ -543,8 +684,9 @@ function Update-WtDocList {
     $script:ui.EmptyAdd.Visibility = if ($action) { 'Visible' } else { 'Collapsed' }
     $script:ui.Empty.Visibility = if ($msg) { 'Visible' } else { 'Collapsed' }
     $script:ui.Cancel.Visibility = if ($script:ui.Loading) { 'Visible' } else { 'Collapsed' }
+    $script:ui.CancelRead.Visibility = if ($again) { 'Visible' } else { 'Collapsed' }
     $dirs = @($shown | Where-Object IsDir).Count
-    Set-WtDocStatus $(if ($script:current) { "폴더 $dirs · 파일 $($shown.Count - $dirs)" } else { '' })
+    Set-WtDocStatus $(if ($again) { '불러오는 중…' } elseif ($script:current) { "폴더 $dirs · 파일 $($shown.Count - $dirs)" } else { '' })
     Update-WtDocCommands
 }
 
@@ -585,6 +727,7 @@ function Remove-WtDocRoot {
 function New-WtDocsView {
     if ($script:filterTimer) { $script:filterTimer.Stop() }
     $script:ui = @{}
+    $script:shownPath = ''   # 새 목록은 비어 있다
     $page = New-WtPage -Fill
 
     $grid = [System.Windows.Controls.Grid]::new()
@@ -717,7 +860,11 @@ function New-WtDocsView {
             $x = Get-WtDocSelected
             if (-not $x) { return }
             $on = Switch-WtDocPin $x.Path
-            if ($script:current -eq '*') { Show-WtDocFolder '*' } else { Update-WtDocCommands }
+            if ($script:current -eq '*') {
+                # 해제한 줄은 다시 읽기를 기다리지 않고 바로 뺀다
+                if (-not $on) { $script:entries = @($script:entries | Where-Object Path -ne $x.Path); Update-WtDocList -Keep }
+                Show-WtDocFolder '*'
+            } else { Update-WtDocCommands }
             Set-WtDocStatus $(if ($on) { "즐겨찾기에 넣었습니다: $($x.Name)" } else { "즐겨찾기를 해제했습니다: $($x.Name)" })
         })
     foreach ($b in @($open, $reveal, $copy, $pin)) {
@@ -726,6 +873,14 @@ function New-WtDocsView {
     }
     [System.Windows.Controls.DockPanel]::SetDock($btns, 'Left')
     [void]$cmd.Children.Add($btns)
+    # 다시 읽는 동안(목록이 있을 때)의 취소. 목록이 비었을 때는 가운데 안내의 [취소]
+    $cancelRead = New-WtButton '취소' -Kind Link
+    $cancelRead.VerticalAlignment = 'Center'
+    $cancelRead.Margin = [System.Windows.Thickness]::new(8, 0, 0, 0)
+    $cancelRead.Visibility = 'Collapsed'
+    $cancelRead.Add_Click({ Cancel-WtDocFolder })
+    [System.Windows.Controls.DockPanel]::SetDock($cancelRead, 'Right')
+    [void]$cmd.Children.Add($cancelRead)
     $status.Margin = [System.Windows.Thickness]::new(12, 0, 0, 0)
     $status.TextAlignment = 'Right'
     [void]$cmd.Children.Add($status)
@@ -799,7 +954,7 @@ function New-WtDocsView {
     $script:ui = @{
         Tree = $tree; RemoveRoot = $remove; List = $list; Filter = $filter; PathText = $pathText; Status = $status; Columns = $colsBorder
         Up = $up; OpenFolder = $openFolder; Open = $open; Pin = $pin; ItemButtons = @($open, $reveal, $copy, $pin)
-        Empty = $empty.Root; EmptyText = $empty.Text; EmptyAdd = $emptyAdd; Cancel = $cancel; Error = $null; Loading = $false
+        Empty = $empty.Root; EmptyText = $empty.Text; EmptyAdd = $emptyAdd; Cancel = $cancel; CancelRead = $cancelRead; Error = $null; Loading = $false
     }
     $page.Root
 }
