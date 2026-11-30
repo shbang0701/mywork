@@ -337,6 +337,45 @@ exit 0
             Set-Item function:script:Show-WtMainFront $saved.Front
         }
     }
+    # 닫은 뒤 포커스: 여는 동안 고치던 칸은 다른 프로그램으로 간 것처럼(새 포커스 없음) 떠나고, 앱 창이 다시 활성화되면 그 칸으로 돌아온다
+    $focusParams = [System.Windows.Interop.HwndSourceParameters]::new('Instance focus test'); $focusParams.WindowStyle = 0; $focusParams.Width = 300; $focusParams.Height = 200
+    $focusSource = [System.Windows.Interop.HwndSource]::new($focusParams)
+    $focusPanel = [System.Windows.Controls.StackPanel]::new(); $focusOne = [System.Windows.Controls.TextBox]::new(); $focusTwo = [System.Windows.Controls.TextBox]::new(); $focusThree = [System.Windows.Controls.Border]::new(); $focusThree.Focusable = $true; $focusThree.Height = 10
+    foreach ($x in $focusOne, $focusTwo, $focusThree) { [void]$focusPanel.Children.Add($x) }
+    $focusSource.RootVisual = $focusPanel; $focusPanel.Measure([System.Windows.Size]::new(300, 200)); $focusPanel.Arrange([System.Windows.Rect]::new(0, 0, 300, 200)); $focusPanel.UpdateLayout()
+    $global:wtInstanceProbe.Left = [Collections.Generic.List[string]]::new(); $global:wtInstanceProbe.Back = 0; $global:wtInstanceProbe.AtOpen = ''
+    $focusOne.Add_LostKeyboardFocus({ param($s, $e) $global:wtInstanceProbe.Left.Add($(if ($e.NewFocus) { 'other' } else { 'none' })) })
+    $focusChecks = & $shell {
+        param($One, $Two, $Three)
+        $saved = @{ Window = $script:window; Current = $script:current; From = $script:captureFrom; Front = ${function:Show-WtMainFront}; Stale = $script:captureStale }
+        try {
+            & (Get-Module Addons) { $script:addons.Clear() }
+            function script:Show-WtMainFront { }
+            $script:window = [System.Windows.Window]::new()
+            Register-WtAddon -Id 'cap-a' -Title '가짜 적기' -NewView { [System.Windows.Controls.Border]::new() } -FocusBack { $global:wtInstanceProbe.Back++ } `
+                -QuickCapture @{ Name = '가짜 빠른 적기'; Open = { $global:wtInstanceProbe.AtOpen += "$($null -eq [System.Windows.Input.Keyboard]::FocusedElement)"; [void]$global:wtInstanceFocus.Focus() } }
+            $script:current = 'cap-a'
+            $pump = { [System.Windows.Threading.Dispatcher]::CurrentDispatcher.Invoke([Action]{ }, [System.Windows.Threading.DispatcherPriority]::ContextIdle) }
+            # 여는 창의 칸(Three가 흉내)에 포커스가 갔다가 닫히면(포커스 없음) 앱 창이 활성화된다
+            $global:wtInstanceFocus = $Three
+            [void]$One.Focus(); Open-WtQuickCapture; $left = $global:wtInstanceProbe.Left -join ','
+            [System.Windows.Input.Keyboard]::ClearFocus(); $script:captureStale = $false; Invoke-WtMainActivated; & $pump
+            $back = $One.IsKeyboardFocused; $once = $null -eq $script:captureFrom
+            # 그사이 다른 칸을 눌렀으면 두지 않는다
+            [void]$One.Focus(); Open-WtQuickCapture; [void]$Two.Focus(); $script:captureStale = $false; Invoke-WtMainActivated; & $pump
+            $other = $Two.IsKeyboardFocused
+            # 요소가 없어졌으면 그 탭의 FocusBack
+            [void]$One.Focus(); Open-WtQuickCapture; $One.Visibility = 'Collapsed'; [System.Windows.Input.Keyboard]::ClearFocus(); $script:captureStale = $false; Invoke-WtMainActivated; & $pump
+            $asked = $global:wtInstanceProbe.Back
+            $One.Visibility = 'Visible'
+            # 앱 창에서 열지 않았으면(신호) 아무것도 하지 않는다
+            [void]$Two.Focus(); Invoke-WtQuickCapture; [System.Windows.Input.Keyboard]::ClearFocus(); $script:captureStale = $false; Invoke-WtMainActivated; & $pump
+            $signal = $null -eq [System.Windows.Input.Keyboard]::FocusedElement -or -not $Two.IsKeyboardFocused
+            "$left|$($global:wtInstanceProbe.AtOpen)|$back|$once|$other|$asked|$signal"
+        } finally { $script:window = $saved.Window; $script:current = $saved.Current; $script:captureFrom = $saved.From; $script:captureStale = $saved.Stale; Set-Item function:script:Show-WtMainFront $saved.Front }
+    } $focusOne $focusTwo $focusThree
+    $focusSource.RootVisual = $null; $focusSource.Dispose()
+    Assert-WtInstance '앱 창의 빠른 적기: 여는 동안 고치던 칸은 새 포커스 없이 떠나고, 닫으면 그 칸(없어졌으면 탭의 FocusBack)으로 돌아오며, 다른 칸을 눌렀거나 신호로 열었으면 두지 않는다' ($focusChecks -ceq 'none|TrueTrueTrueFalse|True|True|True|1|True') $focusChecks
     Assert-WtInstance '앱 창의 빠른 적기: 등록한 켜진 탭이 있을 때만 도움말 왼쪽에 단추가 있고 이름 · 툴팁은 등록한 것이며, 끄면 단추도 키도 없다' (
         $buttonChecks.Hidden -and $buttonChecks.Off -and $buttonChecks.Look -ceq 'Visible|가짜 빠른 적기 (Ctrl+Shift+M)|가짜 빠른 적기|True|True|True') $buttonChecks.Detail
     Assert-WtInstance '앱 창의 빠른 적기: Ctrl+Shift+M(한글 조합 중인 키 포함)만 받고 다른 짝은 받지 않는다' ($buttonChecks.Keys -ceq '110000') $buttonChecks.Detail

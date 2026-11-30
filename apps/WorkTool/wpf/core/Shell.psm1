@@ -45,6 +45,7 @@ $script:instance = $null          # 한 번만 뜨기: 진입 스크립트가 �
 $script:instanceTimer = $null     # 그 신호를 보는 화면 스레드 타이머
 $script:frontTimer = $null        # 앞으로 못 가져왔을 때 잠깐 맨 위로 둔 것을 푸는 타이머
 $script:captureStale = $false     # 빠른 적기 뒤 앱 창을 다시 보면 지금 화면을 한 번 새로 그린다
+$script:captureFrom = $null       # 앱 창에서 빠른 적기를 열 때 포커스가 있던 요소(닫으면 돌려준다)
 $script:entryPath = ''            # 바로 가기 대상에 쓸 진입 파일(Start-WorkTool.ps1 · WorkTool-WPF.ps1)
 $script:mainStarted = $false      # 앱 창의 첫 화면을 만들었는지. 트레이에 숨긴 채 켜면(-StartInTray) 앱 창을 처음 보일 때 만든다
 $script:showMain = { param($Window) $Window.Show() }        # 검사가 바꿔 끼운다(창을 띄우지 않게)
@@ -821,11 +822,35 @@ function Test-WtCaptureKey($KeyArgs, [System.Windows.Input.ModifierKeys]$Modifie
 }
 
 # 누른 키 · 단추의 처리를 마친 뒤 연다
-function Request-WtQuickCapture { [void]$script:window.Dispatcher.BeginInvoke([System.Windows.Threading.DispatcherPriority]::Input, [Action]{ Invoke-WtQuickCapture }) }
+function Request-WtQuickCapture { [void]$script:window.Dispatcher.BeginInvoke([System.Windows.Threading.DispatcherPriority]::Input, [Action]{ Open-WtQuickCapture }) }
+
+# 같은 앱의 창 사이에서는 WPF가 새 포커스를 바로 알려 줘서 고치던 칸이 떠난 것으로 닫힌다. 다른 프로그램으로 갈 때처럼 포커스를 먼저 비우고
+# (칸은 연 채 저장하고 조합 중인 글을 맺는다) 어디 있었는지 들고 있다가, 앱 창이 다시 활성화되면 돌려준다
+function Open-WtQuickCapture {
+    $from = [System.Windows.Input.Keyboard]::FocusedElement
+    $owner = if ($from -is [System.Windows.UIElement]) { [System.Windows.Window]::GetWindow($from) }
+    $script:captureFrom = if ($from -is [System.Windows.UIElement] -and $from -isnot [System.Windows.Window] -and (-not $owner -or [object]::ReferenceEquals($owner, $script:window))) { $from } else { $null }
+    if ($script:captureFrom) { [System.Windows.Input.Keyboard]::ClearFocus() }
+    Invoke-WtQuickCapture
+    if ($script:window.IsActive) { Restore-WtCaptureFocus }   # 창이 뜨지 못했다
+}
+function Restore-WtCaptureFocus {
+    $from = $script:captureFrom
+    $script:captureFrom = $null
+    if (-not $from) { return }
+    # 그사이 다른 곳을 눌렀으면 두지 않는다
+    $now = [System.Windows.Input.Keyboard]::FocusedElement
+    if ($now -is [System.Windows.Controls.Control] -and $now -isnot [System.Windows.Window]) { return }
+    if ($from.IsVisible) { [void]$from.Focus(); return }
+    # 떠나면 닫히는 편집 칸이었다: 지금 화면의 탭이 고치던 자리를 다시 연다
+    $addon = if ($script:current) { Get-WtAddon -Id $script:current }
+    if ($addon -and $addon.FocusBack) { try { [void](& $addon.FocusBack) } catch { Show-WtError $_ "$($addon.Title) 포커스" } }
+}
 
 # 앱 창이 활성화될 때: 잠깐 맨 위로 둔 것을 풀고, 빠른 적기로 데이터가 바뀐 뒤면 지금 화면을 한 번 새로 그린다(홈 바로 가기 · 메모 목록)
 function Invoke-WtMainActivated {
     Clear-WtFrontHold
+    if ($script:captureFrom) { [void]$script:window.Dispatcher.BeginInvoke([System.Windows.Threading.DispatcherPriority]::Background, [Action]{ Restore-WtCaptureFocus }) }
     if (-not $script:captureStale -or $script:selecting -or -not $script:current -or $script:exiting) { return }
     $script:captureStale = $false
     [void](Invoke-WtPageSelection $script:current)
@@ -1141,7 +1166,7 @@ function Start-WtApp {
     $script:exiting = $false
     $script:entryPath = $ScriptPath
     $script:instance = if ($Instance -and $Instance.Show -and $Instance.Capture) { $Instance } else { $null }
-    $script:captureStale = $false
+    $script:captureStale = $false; $script:captureFrom = $null
     $script:notify = $null
     $script:views = @{}
     $script:utilityWindows = @{}
