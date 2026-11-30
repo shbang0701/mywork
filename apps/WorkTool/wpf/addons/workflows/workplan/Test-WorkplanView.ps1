@@ -2208,12 +2208,16 @@ try {
     $longSteps[58].lines[4].text = 'SRV-99 여기'
     $long = New-WtTestPlan '긴 계획서' '2026-12-04' $longSteps
     Edit-WtTestFile { param($items) $items; $long }; & $mod { Update-WtPlanView }; & $mod { param($id) Open-WtPlanItem $id } $long.id
-    Set-WtTestQuery 'SRV-99'; Move-WtPlanFind; Sync-WtTestView
+    # 보이는 칸은 바로, 나머지는 한가할 때 나눠 칠한다
+    Set-WtTestQuery 'SRV-99'; Move-WtPlanFind
+    $farNow = Get-WtTestFound 's059/body'; Sync-WtTestView
     $farRun = @((Get-WtTestDoc).Cells['s059/body'].Button.Content.Children | ForEach-Object { $_.Inlines } | Where-Object { $_ -is [System.Windows.Documents.Run] -and $_.Text -ceq 'SRV-99' })[0]
     $farY = $farRun.Parent.TranslatePoint([System.Windows.Point]::new(0, $farRun.ContentStart.GetCharacterRect('Forward').Y), (Get-WtTestDoc).Scroll).Y
     $farLook = "$($f.Count.Text)|$($farY -ge 0 -and $farY + 18 -le (Get-WtTestDoc).Scroll.ViewportHeight)|$((Get-WtTestDoc).Current)|$($null -eq (Get-WtTestDoc).Edit)"
+    $f.Query.Text = '줄 3'; & $findMod { Complete-WtPlanFindTyping }
+    $lazyLook = "$((Get-WtTestDoc).FoundWait.Count -gt 40)|$(Get-WtTestFound 's050/body')"; Sync-WtTestView; $lazyLook += "|$((Get-WtTestDoc).FoundWait.Count)|$(Get-WtTestFound 's050/body')"
     Assert-WtTest 'WPF 찾기: 오류 · 빈칸과 겹쳐도 찾은 자리가 보이고 글은 그대로, 맞붙은 자리는 하나로 칠하며, 아직 그리지 않은 단계로도 간다' (
-        $bothLook -ceq '[월)]_,[ 뒤]_' -and $badRuns -ceq '(' -and $blankRuns -ceq 'SRV-02 정지 <text>1단계<step> 뒤<text>[  <blank> ]<blank> 확<text>인 SRV-02<text>' -and $dotLook -clike '*RV-02 백업,ssh SRV-02,백업본 확인,cp a, SRV-02' -and $farLook -ceq '1/1|True|s059|True') "$bothLook / $badRuns / $blankRuns / $dotLook / $farLook"
+        $bothLook -ceq '[월)]_,[ 뒤]_' -and $badRuns -ceq '(' -and $blankRuns -ceq 'SRV-02 정지 <text>1단계<step> 뒤<text>[  <blank> ]<blank> 확<text>인 SRV-02<text>' -and $dotLook -clike '*RV-02 백업,ssh SRV-02,백업본 확인,cp a, SRV-02' -and $farLook -ceq '1/1|True|s059|True' -and $lazyLook -ceq 'True||0|줄 3' -and $farNow -ceq '[SRV-99]_') "$lazyLook / $farNow / $bothLook / $badRuns / $blankRuns / $dotLook / $farLook"
     [void](& $findMod { Close-WtPlanFind })
     Assert-WtTest 'WPF 작업계획서: 찾아 바꾸기를 돌리는 동안 뜻밖의 오류가 없었다' (-not (Get-WtTestMods).Count) ((Get-WtTestMods) -join '; ')
 } finally {

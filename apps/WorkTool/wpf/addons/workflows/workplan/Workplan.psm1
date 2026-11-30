@@ -1527,7 +1527,7 @@ Register-WtPart -Parent 'workflows' -Id 'workplan' -Title '작업계획서' -Ico
     -SavePending { Save-WtPlanAll } `
     -ConfirmExit @{ Pending = { Test-WtPlanDateStuck }; Confirm = { Confirm-WtPlanExit } } `
     -OnExit { Stop-WtPlan } `
-    -Help @('작업계획서를 문서 위에서 바로 고칩니다. 단계를 끼우거나 옮기면 번호와 참조가 따라 바뀝니다.', '틀린 날짜 · 끊긴 참조 · 빈칸을 오른쪽 확인에 모아 보입니다.', 'docx 만들기는 문서\작업계획서 폴더에 새 파일로 저장합니다. Word를 켜지 않고, 있는 파일을 덮어쓰지 않습니다.') `
+    -Help @('작업계획서를 문서 위에서 바로 고칩니다. 단계를 끼우거나 옮기면 번호와 참조가 따라 바뀝니다.', '틀린 날짜 · 끊긴 참조 · 빈칸을 오른쪽 확인에 모아 보입니다.', 'Ctrl+F · Ctrl+H로 계획서 안에서 찾고 바꿉니다. 자리표는 건드리지 않고, 모두 바꾸기는 한 번에 되돌립니다.', 'docx 만들기는 문서\작업계획서 폴더에 새 파일로 저장합니다. Word를 켜지 않고, 있는 파일을 덮어쓰지 않습니다.') `
     -Shortcuts @(
         @('Ctrl + N', '빈 계획서 만들기'), @('Ctrl + S', '저장'), @('Ctrl + Z / Ctrl + Y', '칸 밖에서 계획서 실행 취소 / 다시 실행'),
         @('Ctrl + F / Ctrl + H / F3', '계획서에서 찾기 / 바꾸기 / 다음 찾기'), @('Alt + C / Alt + R', '찾기 막대에서 대소문자 구분 / 정규식'), @('Enter / F2', '고른 칸 고치기'), @('Tab / Shift + Tab', '칸 안에서 다음 / 앞 칸'), @('Ctrl + Enter', '칸 닫기'), @('Esc', '칸을 열 때로 되돌리고 닫기'),

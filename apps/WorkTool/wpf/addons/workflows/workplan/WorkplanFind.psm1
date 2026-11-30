@@ -200,6 +200,8 @@ function Invoke-WtPlanReplace([switch]$All) {
             $result = Set-WtWorkplanText $plan @($find.Hits) $text -RegexMode:$regexMode
             $notice = "$($result.Changed)곳을 바꿨습니다."
             if ($result.Skipped) { $notice += " 자리표가 되거나 깨지는 $($result.Skipped)곳은 그대로 두었습니다." }
+            # 곧 다시 그릴 칸이라 표시는 먼저 거둔다(칸마다 두 번 그리지 않게)
+            Set-WtPlanDocFound @() -1 -Later
             if ($result.Changed -or $result.Skipped) { Invoke-WtPlanFindOn 'Apply' $result, $notice }
             $find.At = -1; $find.Anchor = $null
             Update-WtPlanFind

@@ -57,6 +57,7 @@ $script:allowable = @('글로 적은 작업 일자', '지난 계획서 날짜', 
 
 # 찾아 바꾸기가 보는 표지의 칸. 화면 순서다(단계는 둘 사이)
 $script:findHead = @('title', 'author', 'owner', 'time', 'vendor', 'target', 'dept', 'kindText', 'number', 'version', 'reason', 'impact', 'prepare')
+$script:maskedLines = [Collections.Generic.Dictionary[string, string]]::new([StringComparer]::Ordinal)
 $script:lineBreaks = [char[]]"`r`n"
 $script:findTail = @('criteria', 'procedure', 'notify', 'deadline')
 
@@ -80,6 +81,7 @@ $script:tokens = [regex]::new($token)
 $script:pieces = [regex]::new("$token|$blank")
 $script:stepTokens = [regex]::new("${brace}단계:([a-z0-9]{4,12})\}")
 $script:editTokens = [regex]::new($draft)
+$script:anyTokens = [regex]::new("$token|$draft")
 $script:editPieces = [regex]::new("${brace}(?:(?<dateToken>작업일8?|작업년|작업월일|요일)|(?<site>현장)|(?<draftNumber>[0-9]+)단계|없는 단계:(?<draftId>[a-z0-9]{4,12}))\}|$blank")
 $script:dateInput = [regex]::new('\A(?:(?<year>[0-9]{4})(?:(?<month>[0-9]{2})(?<day>[0-9]{2})|(?<sep>[-/.])(?<month>[0-9]{1,2})\k<sep>(?<day>[0-9]{1,2}))|(?<month>[0-9]{1,2})[-/.](?<day>[0-9]{1,2})|(?<month>[0-9]{2})(?<day>[0-9]{2}))\z')
 $script:commandContent = [regex]::new('\S')
@@ -1021,29 +1023,45 @@ function Get-WtWorkplanFindKeys($Plan) {
     $script:findTail
 }
 
-# 찾는 줄을 화면 순서로: @{ Key; Line; Text; Tokens }. Key는 화면의 칸(title · 칸 이름 · <단계 id>/time · /body · /who)이고 body의 0번째 줄은 단계 이름이다.
-# 작업 일자와, 기타가 아닐 때의 기타 내용은 뺀다
+# 찾는 줄을 화면 순서로: @(칸의 키, 줄 번호, 글, 자리표를 쓰는지). 키는 화면의 칸(title · 칸 이름 · <단계 id>/time · /body · /who)이고 body의 0번째 줄은 단계 이름이다.
+# 작업 일자와, 기타가 아닐 때의 기타 내용은 뺀다. 빈 줄도 뺀다
 function Get-WtWorkplanFindLines($Plan) {
+    $rows = [Collections.Generic.List[object]]::new()
     $cover = {
         param([string[]]$Fields)
         foreach ($field in $Fields) {
             if ($field -ceq 'kindText' -and [string]$Plan.fields.kind -cne '기타') { continue }
-            $lines = $(if ($field -ceq 'title') { [string]$Plan.title } else { [string]$Plan.fields.$field }).Split("`n")
-            for ($i = 0; $i -lt $lines.Length; $i++) { if ($lines[$i].Length) { @{ Key = $field; Line = $i; Text = $lines[$i]; Tokens = $field -cne 'title' } } }
+            $i = 0
+            foreach ($text in $(if ($field -ceq 'title') { [string]$Plan.title } else { [string]$Plan.fields.$field }).Split("`n")) { if ($text.Length) { $rows.Add(@($field, $i, $text, ($field -cne 'title'))) }; $i++ }
         }
     }
     & $cover $script:findHead
     foreach ($step in $Plan.steps) {
-        foreach ($part in 'time', 'body', 'who') {
-            [string[]]$lines = if ($part -ceq 'body') { [string]$step.title; foreach ($line in $step.lines) { [string]$line.text } } else { ([string]$step.$part).Split("`n") }
-            for ($i = 0; $i -lt $lines.Length; $i++) { if ($lines[$i].Length) { @{ Key = "$($step.id)/$part"; Line = $i; Text = $lines[$i]; Tokens = $part -cne 'who' } } }
-        }
+        $i = 0
+        foreach ($text in ([string]$step.time).Split("`n")) { if ($text.Length) { $rows.Add(@("$($step.id)/time", $i, $text, $true)) }; $i++ }
+        $key = "$($step.id)/body"
+        if ($step.title) { $rows.Add(@($key, 0, [string]$step.title, $true)) }
+        $i = 1
+        foreach ($line in $step.lines) { $text = [string]$line.text; if ($text.Length) { $rows.Add(@($key, $i, $text, $true)) }; $i++ }
+        $i = 0
+        foreach ($text in ([string]$step.who).Split("`n")) { if ($text.Length) { $rows.Add(@("$($step.id)/who", $i, $text, $false)) }; $i++ }
     }
     & $cover $script:findTail
+    , $rows
+}
+
+# 자리표를 같은 길이의 줄바꿈으로 가린 글(같은 줄은 앞서 본 것을 쓴다). 한 줄의 글에는 없는 글자라 찾을 글이 걸리지 않고, 식의 .도 넘지 못한다
+function Get-WtWorkplanMasked([string]$Text) {
+    $masked = $null
+    if ($script:maskedLines.TryGetValue($Text, [ref]$masked)) { return $masked }
+    if ($script:maskedLines.Count -gt 5000) { $script:maskedLines.Clear() }
+    $masked = $Text
+    foreach ($token in $script:tokens.Matches($Text)) { $masked = $masked.Remove($token.Index, $token.Length).Insert($token.Index, "`n" * $token.Length) }
+    $script:maskedLines[$Text] = $masked
+    $masked
 }
 
 # 찾은 자리를 화면 순서로: @{ Key; Line; Start; Length; Match }. 저장한 글의 한 줄 안에서만 찾고, 자리표와 겹치는 자리 · 길이 0인 일치는 뺀다.
-# 자리표는 같은 길이의 줄바꿈으로 가린다(한 줄의 글에는 없는 글자라 찾을 글이 걸리지 않고, 식의 .도 넘지 못한다).
 # 식이 틀리거나 시간 한도를 넘으면 .NET 오류를 그대로 올린다
 function Find-WtWorkplanText($Plan, [string]$Query, [switch]$CaseSensitive, [switch]$RegexMode, [int]$Milliseconds = 500) {
     $hits = [Collections.Generic.List[object]]::new()
@@ -1054,24 +1072,27 @@ function Find-WtWorkplanText($Plan, [string]$Query, [switch]$CaseSensitive, [swi
         $regex = [regex]::new($Query, $options, [timespan]::FromMilliseconds($Milliseconds))
     }
     $comparison = if ($CaseSensitive) { [StringComparison]::Ordinal } else { [StringComparison]::OrdinalIgnoreCase }
+    $rows = Get-WtWorkplanFindLines $Plan
     $watch = [Diagnostics.Stopwatch]::StartNew()
-    foreach ($row in (Get-WtWorkplanFindLines $Plan)) {
-        $text = $row.Text
-        if ($row.Tokens -and $text.Contains('{')) { $text = $script:tokens.Replace($text, [Text.RegularExpressions.MatchEvaluator]{ param($token) "`n" * $token.Length }) }
+    foreach ($row in $rows) {
+        $text = $row[2]
         if ($regex) {
+            if ($row[3] -and $text.Contains('{')) { $text = Get-WtWorkplanMasked $text }
             $match = $regex.Match($text)
             while ($match.Success) {
-                if ($match.Length -and -not $match.Value.Contains("`n")) { $hits.Add(@{ Key = $row.Key; Line = $row.Line; Start = $match.Index; Length = $match.Length; Match = $match }) }
+                if ($match.Length -and -not $match.Value.Contains("`n")) { $hits.Add(@{ Key = $row[0]; Line = $row[1]; Start = $match.Index; Length = $match.Length; Match = $match }) }
                 if ($watch.ElapsedMilliseconds -ge $Milliseconds) { throw [Text.RegularExpressions.RegexMatchTimeoutException]::new($text, $Query, $regex.MatchTimeout) }
                 $match = $match.NextMatch()
             }
             if ($watch.ElapsedMilliseconds -ge $Milliseconds) { throw [Text.RegularExpressions.RegexMatchTimeoutException]::new($text, $Query, $regex.MatchTimeout) }
             continue
         }
-        $at = 0
-        while (($at = $text.IndexOf($Query, $at, $comparison)) -ge 0) {
-            $hits.Add(@{ Key = $row.Key; Line = $row.Line; Start = $at; Length = $Query.Length; Match = $null })
-            $at += $Query.Length
+        $at = $text.IndexOf($Query, $comparison)
+        if ($at -lt 0) { continue }
+        if ($row[3] -and $text.Contains('{')) { $text = Get-WtWorkplanMasked $text; $at = $text.IndexOf($Query, $comparison) }
+        while ($at -ge 0) {
+            $hits.Add(@{ Key = $row[0]; Line = $row[1]; Start = $at; Length = $Query.Length; Match = $null })
+            $at = $text.IndexOf($Query, $at + $Query.Length, $comparison)
         }
     }
     , $hits
@@ -1080,7 +1101,16 @@ function Find-WtWorkplanText($Plan, [string]$Query, [switch]$CaseSensitive, [swi
 # 글에 든 자리표를 차례로 이은 글(칸에서 고치면 자리표가 되는 글도). 바꾸기 앞뒤가 같아야 한다
 function Get-WtWorkplanTokenSign([string]$Text) {
     if (-not $Text.Contains('{')) { return '' }
-    "$($script:tokens.Matches($Text).Value -join ' ')|$($script:editTokens.Matches($Text).Value -join ' ')"
+    $sign = ''
+    foreach ($token in $script:anyTokens.Matches($Text)) { $sign += $token.Value }
+    $sign
+}
+
+# 글의 자리들(차례대로)을 바꿀 글로 갈아 넣은 글
+function Join-WtWorkplanReplaced([string]$Text, $List) {
+    $sb = [Text.StringBuilder]::new(); $from = 0
+    foreach ($one in $List) { [void]$sb.Append($Text, $from, $one.Start - $from).Append($one.Text); $from = $one.Start + $one.Length }
+    $sb.Append($Text, $from, $Text.Length - $from).ToString()
 }
 
 # 찾은 자리(Find-WtWorkplanText, 화면 순서)를 바꾼다: @{ Plan; Keys(바뀐 칸); Changed(바꾼 곳 수); Skipped }.
@@ -1109,25 +1139,22 @@ function Set-WtWorkplanText($Plan, [object[]]$Hits, [AllowEmptyString()][string]
             if ($at -ge $target.Length) { continue }
             $old = $target[$at]
             $tokens = $part -cne 'who' -and $key -cne 'title'
-            $sign = if ($tokens) { Get-WtWorkplanTokenSign $old } else { '' }
-            $write = {
-                param($list)
-                $sb = [Text.StringBuilder]::new(); $from = 0
-                foreach ($one in $list) { [void]$sb.Append($old, $from, $one.Start - $from).Append($one.Text); $from = $one.Start + $one.Length }
-                $sb.Append($old, $from, $old.Length - $from).ToString()
-            }
-            $list = @($lines[$key][$at] | Where-Object { $_.Start + $_.Length -le $old.Length })
-            $new = & $write $list
-            if ($tokens -and (Get-WtWorkplanTokenSign $new) -cne $sign) {
-                # 하나씩 보아 자리표를 건드리는 자리만 뺀다
-                $kept = [Collections.Generic.List[object]]::new()
-                foreach ($one in $list) {
-                    $kept.Add($one)
-                    if ((Get-WtWorkplanTokenSign (& $write $kept)) -cne $sign) { [void]$kept.Remove($one); $result.Skipped++ }
+            $list = [Collections.Generic.List[object]]::new()
+            foreach ($one in $lines[$key][$at]) { if ($one.Start + $one.Length -le $old.Length) { $list.Add($one) } }
+            $new = Join-WtWorkplanReplaced $old $list
+            if ($tokens -and ($old.Contains('{') -or $new.Contains('{'))) {
+                $sign = Get-WtWorkplanTokenSign $old
+                if ((Get-WtWorkplanTokenSign $new) -cne $sign) {
+                    # 하나씩 보아 자리표를 건드리는 자리만 뺀다
+                    $kept = [Collections.Generic.List[object]]::new()
+                    foreach ($one in $list) {
+                        $kept.Add($one)
+                        if ((Get-WtWorkplanTokenSign (Join-WtWorkplanReplaced $old $kept)) -cne $sign) { [void]$kept.Remove($one); $result.Skipped++ }
+                    }
+                    $list = $kept; $new = Join-WtWorkplanReplaced $old $kept
                 }
-                $list = $kept; $new = & $write $kept
             }
-            $result.Changed += @($list | Where-Object { $old.Substring($_.Start, $_.Length) -cne $_.Text }).Count
+            foreach ($one in $list) { if ($old.Substring($one.Start, $one.Length) -cne $one.Text) { $result.Changed++ } }
             if ($new -ceq $old) { continue }
             $target[$at] = $new
             $touched.Add($at)
