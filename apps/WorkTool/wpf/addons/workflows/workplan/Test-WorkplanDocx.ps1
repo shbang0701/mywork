@@ -168,12 +168,12 @@ $odd = New-WtWorkplan -At '2026-11-28T09:00:00+09:00'; $odd.date = '2026-12-04'
 $odd.title = "제어$([char]1)$([char]11)문자$([char]0)"
 $odd.fields.reason = "짝$([char]0xD83D)없음 $([char]0xDE00) 있음 $([char]::ConvertFromUtf32(0x1F600)) $([char]0xFFFF)끝"
 $odd.fields.impact = "줄`r`n바꿈`r섞임`n끝"
-$odd.steps = @((New-WtTestDocxStep 'a1b2' '작업' "이름$([char]7)" @("cat a$([char]27)[0m", ('가' * 20000), ('x' * 20000), ']]> <w:p> &amp; &#0;')))
+$odd.steps = @((New-WtTestDocxStep 'a1b2' '작업' "이름$([char]7)" @("cat a$([char]27)[0m", ('가' * 20000), ('x' * 20000), ']]> <w:p> &amp; &#0;', "echo b$([char]1)c$([char]0xD800)d")))
 $oddDocx = Open-WtTestDocx (ConvertTo-WtWorkplanDocx $odd)
 $oddInfo = (Get-WtTestDocxTable $oddDocx 1)[0][1]; $oddKind = Get-WtTestDocxTable $oddDocx 2; $oddStep = ((Get-WtTestDocxTable $oddDocx 4)[1][2]) -split "`n"
 Assert-WtTest 'docx 글자: 제어 문자는 빼고 짝 없는 서로게이트는 U+FFFD, 그림 문자와 줄바꿈 · XML 글은 그대로' (
     $oddInfo -ceq '제어문자' -and $oddKind[1][1] -ceq "짝$([char]0xFFFD)없음 $([char]0xFFFD) 있음 $([char]::ConvertFromUtf32(0x1F600)) 끝" -and $oddKind[2][1] -ceq "줄`n바꿈`n섞임`n끝" -and
-    $oddStep[0] -ceq '이름' -and $oddStep[1] -ceq 'cat a[0m' -and $oddStep[2].Length -eq 20000 -and $oddStep[3].Length -eq 20000 -and $oddStep[4] -ceq ']]> <w:p> &amp; &#0;') "$oddInfo / $($oddKind[1][1]) / $($oddStep[4])"
+    $oddStep[0] -ceq '이름' -and $oddStep[1] -ceq 'cat a[0m' -and $oddStep[2].Length -eq 20000 -and $oddStep[3].Length -eq 20000 -and $oddStep[4] -ceq ']]> <w:p> &amp; &#0;' -and $oddStep[5] -ceq "echo bc$([char]0xFFFD)d") "$oddInfo / $($oddKind[1][1]) / $($oddStep[4])"
 $empty = New-WtWorkplan -At '2026-11-28T09:00:00+09:00'
 foreach ($name in @($empty.fields.PSObject.Properties.Name)) { $empty.fields.$name = $null }
 $emptyDocx = Open-WtTestDocx (ConvertTo-WtWorkplanDocx $empty)

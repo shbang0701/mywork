@@ -1869,10 +1869,18 @@ try {
         & $mod { $script:realDone = ${function:Complete-WtPlanDocx}; function script:Complete-WtPlanDocx { param($Result) Remove-WtPlanItem $script:planId; & $script:realDone $Result } }
         try { Invoke-WtTestDocx } finally { & $mod { Set-Item function:script:Complete-WtPlanDocx $script:realDone } }
         $deleted = (Get-WtTestNoticeLook).Split('|')[0]
-        Reset-WtTestDocx
-        Invoke-WtTestClick (& $mod { $script:ui.Docx }); & $mod { Stop-WtPlan }; Wait-WtTestWrites
-        $atExit = "$(& $mod { $null -eq $script:making })|$(@((Get-WtTestSaved $rest.id).builds).Count)"
-        Assert-WtTest 'WPF docx: 만드는 사이 계획서를 지웠으면 파일 이름을 알리고, 만들다 끝내면 마저 써서 적는다' ($deleted -like '파일은 저장했지만 계획서에 적지 못했습니다: *.docx' -and $atExit -ceq 'True|1') "$deleted / $atExit"
+        $exits = foreach ($slowMs in 0, 600) {
+            Reset-WtTestDocx
+            & $storage { param($real, $ms) $script:io.Output = "`$given = `$args; [System.Threading.Thread]::Sleep($ms); & {`n$real`n} @given" } $realOutput $slowMs
+            try {
+                Invoke-WtTestClick (& $mod { $script:ui.Docx })
+                if ($slowMs) { $limit = [datetime]::UtcNow.AddSeconds(5); while (-not (& $mod { $script:making.Work }) -and [datetime]::UtcNow -lt $limit) { Sync-WtTestView 1 } }   # 쓰는 중
+                & $mod { Stop-WtPlan }; Wait-WtTestWrites
+            } finally { & $storage { param($real) $script:io.Output = $real } $realOutput }
+            "$(& $mod { $null -eq $script:making })|$(@((Get-WtTestSaved $rest.id).builds).Count)"
+        }
+        $atExit = $exits -join ' '
+        Assert-WtTest 'WPF docx: 만드는 사이 계획서를 지웠으면 파일 이름을 알리고, 만들다 끝내면 마저 써서 적는다' ($deleted -like '파일은 저장했지만 계획서에 적지 못했습니다: *.docx' -and $atExit -ceq 'True|1 True|1') "$deleted / $atExit"
         Assert-WtTest 'WPF docx: 임시 파일이 남지 않고 뜻밖의 오류가 없었다' (-not @(Get-ChildItem -LiteralPath $docxOut -Force -Filter '~*').Count -and -not (Get-WtTestMods).Count) ((Get-WtTestMods) -join ';')
     } finally {
         & $mod { $script:setClipboard = $script:realClipboard }
