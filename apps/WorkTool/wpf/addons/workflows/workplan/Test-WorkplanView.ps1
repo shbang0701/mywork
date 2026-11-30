@@ -2225,13 +2225,18 @@ try {
     Set-WtTestCell 'time' ''; Set-WtTestCell 'a1b2/time' ''; Set-WtTestCell 'date' ''
     $hintOf = { param($key) [void](Open-WtTestCell $key); $h = (Get-WtTestDoc).Edit.Root.FindName('Hint'); "$($h.Text):$($h.IsVisible):$($h.HorizontalAlignment)" }
     $hints = "$(& $hintOf 'time')|"; Add-WtTestTyping '1'; Sync-WtTestView 1; $hints += "$((Get-WtTestDoc).Edit.Root.FindName('Hint').IsVisible)|"; (Get-WtTestBox).Text = ''; Sync-WtTestView 1; $hints += "$((Get-WtTestDoc).Edit.Root.FindName('Hint').IsVisible)|"; Close-WtTestCell
-    $hints += "$(& $hintOf 'a1b2/time')|"; Close-WtTestCell; $hints += "$(& $hintOf 'date')|"; Close-WtTestCell; $hints += "$(& $hintOf 'owner')"; Close-WtTestCell
+    $hints += "$(& $hintOf 'a1b2/time')|"; Close-WtTestCell
+    # 좁은 예정 구간: 잘리지 않고 두 줄이며, 이름뿐인 단계에서도 줄 높이가 그대로다
+    Set-WtTestCell 'c3d4/body' '패치 적용'; Set-WtTestCell 'c3d4/time' ''; Sync-WtTestView 1; $rowHeight = (Get-WtTestDoc).Rows['c3d4'].Root.ActualHeight
+    [void](Open-WtTestCell 'c3d4/time'); Sync-WtTestView 1; $hint = (Get-WtTestDoc).Edit.Root.FindName('Hint')
+    $hintFit = "$($hint.TextWrapping)|$($hint.ActualHeight -ge 2 * $hint.FontSize)|$([Math]::Abs((Get-WtTestDoc).Rows['c3d4'].Root.ActualHeight - $rowHeight) -lt 0.1)|$($hint.ActualHeight -le $rowHeight)"; Close-WtTestCell
+    $hints += "$(& $hintOf 'date')|"; Close-WtTestCell; $hints += "$(& $hintOf 'owner')"; Close-WtTestCell
     $hintLeft = "$((Get-WtTestPlan).fields.time)|$((Get-WtTestPlan).steps[0].time)|$(Get-WtTestCellText 'time')|$(Get-WtTestCellText 'a1b2/time')"
     $hintDocx = Copy-WtItem (Get-WtTestPlan); $hintDocx.date = '2026-12-04'
     $hintZip = [System.IO.Compression.ZipArchive]::new([System.IO.MemoryStream]::new((ConvertTo-WtWorkplanDocx $hintDocx)))
     $hintXml = [System.IO.StreamReader]::new($hintZip.GetEntry('word/document.xml').Open()).ReadToEnd(); $hintZip.Dispose()
     Assert-WtTest 'WPF 예시 글자: 작업 일자 · 작업 시간 · 예정 구간을 고치는 중에 비었을 때만 보이고, 저장 · 보는 칸 · docx에 들어가지 않는다' (
-        $hints -ceq '예: 18:00 시작:True:Stretch|False|True|예: 18:00, 10분:True:Center|예: 2026-12-04:True:Stretch|:False:Stretch' -and $hintLeft -ceq '|||' -and -not $hintXml.Contains('예:')) "$hints / $hintLeft"
+        $hints -ceq '예: 18:00 시작:True:Stretch|False|True|예: 18:00, 10분:True:Center|예: 2026-12-04:True:Stretch|:False:Stretch' -and $hintFit -ceq 'Wrap|True|True|True' -and $hintLeft -ceq '|||' -and -not $hintXml.Contains('예:')) "$hints / $hintFit / $hintLeft"
     # 넣기: 열린 칸의 우클릭 메뉴 · 보는 칸의 우클릭 메뉴. @ 메뉴와 같은 항목과 동작
     Reset-WtTestRest; $doc = Get-WtTestDoc
     $insertOf = {

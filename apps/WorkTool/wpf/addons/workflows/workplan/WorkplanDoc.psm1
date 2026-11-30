@@ -887,7 +887,7 @@ function Open-WtPlanCell([string]$Key, $At, [switch]$NoFocus) {
     if ($cell.Hint) {
         $hint = $root.FindName('Hint')
         $hint.Text = $cell.Hint
-        if ($cell.Center) { $hint.HorizontalAlignment = 'Center' }
+        if ($cell.Center) { $hint.HorizontalAlignment = 'Center'; $hint.TextAlignment = 'Center'; $hint.TextWrapping = 'Wrap' }   # 좁은 칸은 두 줄로
         [System.Windows.Automation.AutomationProperties]::SetHelpText($box, $cell.Hint)
     }
     $box.Tag = $session
