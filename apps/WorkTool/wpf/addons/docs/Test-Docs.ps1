@@ -341,13 +341,13 @@ try {
             $before -ceq '200|50|file-056.txt' -and $during -ceq $before -and $after -ceq $before -and $sameRow -and
             $duringLook -ceq '불러오는 중…|Collapsed||Visible' -and $afterLook -ceq '폴더 0 · 파일 200|Collapsed||Collapsed') "$before / $during / $after / $sameRow / $duringLook / $afterLook"
         # 바뀐 줄만 바꾼다: 위에서 하나 빠지고 둘 더해지고, 고른 줄의 크기가 바뀌고, 아래에서 하나 빠진다. 보던 맨 위 줄이 맨 위에 남는다
-        $keep = $docList.Items[70]; $topBefore = Get-DocTop
+        $keep = $docList.Items[70]
         $rowsNow = [Collections.Generic.List[object]]::new(); foreach ($x in $fake.Items[$share]) { $rowsNow.Add($x) }
         $rowsNow.RemoveAt(149); $rowsNow[55] = New-DocRow $share 'file-056.txt' 999999 '2026-11-30 10:00'; $rowsNow.RemoveAt(9)
         $rowsNow.Insert(0, (New-DocRow $share 'aaa.txt')); $rowsNow.Insert(21, (New-DocRow $share 'file-020b.txt'))
         $fake.Items[$share] = $rowsNow.ToArray()
-        $rowBox = $docList.ItemContainerGenerator.ContainerFromItem($docList.SelectedItem); [void]$rowBox.Focus(); Sync-DocView
-        $focused = [bool]$docList.IsKeyboardFocusWithin
+        $rowBox = $docList.ItemContainerGenerator.ContainerFromItem($docList.SelectedItem); [void]$rowBox.Focus(); Sync-DocView   # 화면이 낮으면 포커스를 준 줄이 보이게 스크롤된다. 보던 맨 위 줄은 그 뒤에 잰다
+        $focused = [bool]$docList.IsKeyboardFocusWithin; $topBefore = Get-DocTop
         & $docsModule { Show-WtDocFolder $script:current }; Wait-DocView
         $names = @($docList.Items | ForEach-Object Name)
         Assert-WtTest 'WPF 문서 다시 읽기: 바뀐 줄만 바꾼다(그대로인 줄은 같은 객체), 고른 줄과 보던 맨 위 줄 · 목록의 포커스가 그대로다' (
