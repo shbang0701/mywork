@@ -242,6 +242,10 @@ $plan.title = '점검:A/B? C*'
 $next = Get-WtWorkplanFileName $plan -Existing @('작업계획서_점검_A_B__C__20261204_v4.docx',
     '작업계획서_점검_A_B__C__20261204_V6.DOCX', '작업계획서_점검_A_B__C__20261204_v99.docx.bak', '작업계획서_다른_20261204_v33.docx')
 $plan.title = ' '
+$longTitle = Copy-WtItem $plan; $longTitle.builds = @()
+$longNames = foreach ($title in ('가' * 60), ('가' * 61), ('가' * 59 + [char]::ConvertFromUtf32(0x1F600) + '뒤'), ('가' * 58 + [char]::ConvertFromUtf32(0x1F600) + '뒤')) { $longTitle.title = $title; (Get-WtWorkplanFileName $longTitle).Stem.Substring('작업계획서_'.Length) -replace '_20261204_v$', '' }
+Assert-WtTest '파일 이름: 긴 제목은 60자까지, 글자 쌍을 쪼개지 않는다' (
+    $longNames[0] -ceq '가' * 60 -and $longNames[1] -ceq '가' * 60 -and $longNames[2] -ceq '가' * 59 -and $longNames[3] -ceq ('가' * 58 + [char]::ConvertFromUtf32(0x1F600))) (($longNames | ForEach-Object Length) -join ',')
 $fromBuilds = Get-WtWorkplanFileName $plan -Existing @('작업계획서_제목없음_20261204_v1.docx')
 Assert-WtTest '파일 이름: 못 쓰는 글자와 공백, 빈 제목, 만든 판과 기존 판 중 큰 수' (
     $next.N -eq 7 -and $next.Name -ceq '작업계획서_점검_A_B__C__20261204_v7.docx' -and

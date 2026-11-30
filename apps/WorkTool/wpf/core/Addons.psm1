@@ -83,6 +83,7 @@ function ConvertTo-WtExitEntry([string]$Owner, $ConfirmExit) {
                실패는 그 탭 기록(Get-WtAddonTickError)에만 남기고 다음 틱을 막지 않는다(대화상자를 띄우지 않는다)
   SettingRows  { } → 설정 화면에 넣을 행 @(@{ Group = '알림'; Label = '라벨'; Control = 화면 요소; Note = '툴팁' }) (선택)
                지금 받는 묶음은 일반 탭의 '알림'뿐이다. 켜진 탭만, 탭 순서대로 코어 행 앞에 놓는다
+  FocusBack    { } → 앱 창에서 빠른 적기 창을 열었다 닫았는데 고치던 요소가 없어졌을 때(떠나면 닫히는 편집 칸) 고치던 자리에 포커스를 되돌린다 (선택)
   QuickCapture 빠른 적기: 바탕 화면 바로 가기 키(진입 스크립트 -QuickMemo)로 어디서든 바로 적는 작은 창 (선택)
                @{ Name = '도움말 · 오류에 보일 이름'; Key = '권하는 바로 가기 키 글(선택)'; Open = { } → 창을 띄우거나 이미 떠 있으면 앞으로 }
                셸은 신호를 받으면 켜진 탭 중 메뉴 순서로 처음 등록한 하나의 Open을 부른다. 없거나 꺼졌거나 실패하면 앱 창을 보인다.
@@ -126,6 +127,7 @@ function Register-WtAddon {
         [scriptblock]$Tick,
         [ValidateRange(5, 3600)][int]$TickSeconds = 60,
         [scriptblock]$SettingRows,
+        [scriptblock]$FocusBack,
         [hashtable]$QuickCapture
     )
     $keyRows = ConvertTo-WtShortcutRows "애드온 '$Id'" $Shortcuts
@@ -165,7 +167,7 @@ function Register-WtAddon {
     }
     $script:addons.Add(@{
             Id = $Id; Title = $Title; Icon = $Icon; Order = $Order; Group = $Group; Badge = $Badge; BadgeToolTip = $BadgeToolTip; BadgeKind = $BadgeKind; StatusItems = $StatusItems; Required = [bool]$Required
-            NewView = $NewView; Refresh = $Refresh; OnOpen = $OnOpen; ShortcutExists = $ShortcutExists; ShortcutTitle = $ShortcutTitle; PageKey = $PageKey
+            NewView = $NewView; Refresh = $Refresh; OnOpen = $OnOpen; ShortcutExists = $ShortcutExists; ShortcutTitle = $ShortcutTitle; PageKey = $PageKey; FocusBack = $FocusBack
             HomeCard = $HomeCard; HomeSlot = $HomeSlot; HomeOrder = $HomeOrder; CalendarHost = [bool]$CalendarHost
             HomeCards = $cards
             CalendarItems = $CalendarItems; ImportLegacy = $ImportLegacy; OnExit = $OnExit

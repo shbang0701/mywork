@@ -1936,7 +1936,7 @@ $script:stylesXaml = @'
         <Popup x:Name="PART_Popup" Placement="Right" AllowsTransparency="True" Focusable="False" PopupAnimation="None"
                IsOpen="{Binding IsSubmenuOpen, RelativeSource={RelativeSource TemplatedParent}}">
           <Border Background="{DynamicResource B.Bg.Raised}" BorderBrush="{DynamicResource B.Border.Default}" BorderThickness="1" Padding="4" CornerRadius="8">
-            <ItemsPresenter KeyboardNavigation.DirectionalNavigation="Cycle"/>
+            <ScrollViewer MaxHeight="512" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Focusable="False"><ItemsPresenter KeyboardNavigation.DirectionalNavigation="Cycle"/></ScrollViewer>
           </Border>
         </Popup>
       </Grid>
@@ -2456,9 +2456,15 @@ $script:stylesXaml = @'
     <Style.Triggers><Trigger Property="IsMouseOver" Value="True"><Setter Property="Background" Value="{DynamicResource B.Fill.Hover.Surface}"/></Trigger><Trigger Property="IsKeyboardFocused" Value="True"><Setter Property="Background" Value="{DynamicResource B.Bg.Selected}"/></Trigger></Style.Triggers>
   </Style>
   <Style x:Key="Plan.StepNoLocked" TargetType="Button" BasedOn="{StaticResource Plan.CellLocked}"><Setter Property="Background" Value="{StaticResource Doc.StepNo}"/><Style.Triggers><Trigger Property="IsMouseOver" Value="True"><Setter Property="Background" Value="{StaticResource Doc.StepNo}"/></Trigger></Style.Triggers></Style>
+  <Style x:Key="Plan.PhaseGlyph" TargetType="TextBlock" BasedOn="{StaticResource T.Icon}"><Setter Property="FontSize" Value="8"/><Setter Property="Foreground" Value="{DynamicResource B.Text.Secondary}"/><Setter Property="HorizontalAlignment" Value="Right"/><Setter Property="Margin" Value="0,0,-6,0"/></Style>
   <Style x:Key="Plan.Phase" TargetType="Button" BasedOn="{StaticResource Plan.Cell}">
     <Setter Property="Cursor" Value="Hand"/><Setter Property="Padding" Value="4,0"/><Setter Property="MinHeight" Value="20"/><Setter Property="HorizontalAlignment" Value="Center"/><Setter Property="FocusVisualStyle" Value="{StaticResource Focus.Outside}"/>
-    <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Button"><Border Background="{TemplateBinding Background}" CornerRadius="{DynamicResource F.Radius.Control}" Padding="{TemplateBinding Padding}"><ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" RecognizesAccessKey="False"/></Border></ControlTemplate></Setter.Value></Setter>
+    <!-- 올리거나 포커스를 주면 바탕과 펼침 표시가 보인다. 표시는 자리를 차지하지 않는다(글이 움직이지 않게 바탕만 오른쪽으로 넓다) -->
+    <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Button"><Grid>
+      <Border Background="{TemplateBinding Background}" CornerRadius="{DynamicResource F.Radius.Control}" Margin="0,0,-8,0"/>
+      <Border Padding="{TemplateBinding Padding}"><ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" RecognizesAccessKey="False"/></Border>
+      <TextBlock x:Name="Chevron" Text="&#xE70D;" Style="{StaticResource Plan.PhaseGlyph}" Visibility="Hidden"/>
+    </Grid><ControlTemplate.Triggers><Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Chevron" Property="Visibility" Value="Visible"/></Trigger><Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Chevron" Property="Visibility" Value="Visible"/></Trigger></ControlTemplate.Triggers></ControlTemplate></Setter.Value></Setter>
   </Style>
   <Style x:Key="Plan.PhaseLocked" TargetType="Button" BasedOn="{StaticResource Plan.Phase}"><Setter Property="Cursor" Value="Arrow"/><Setter Property="Focusable" Value="False"/><Setter Property="IsHitTestVisible" Value="False"/></Style>
   <DataTemplate x:Key="Plan.SignTable">
@@ -2539,11 +2545,18 @@ $script:stylesXaml = @'
   <Style x:Key="Plan.EditFrame.Error" TargetType="Border"><Setter Property="Background" Value="{DynamicResource B.Bg.Surface}"/><Setter Property="BorderBrush" Value="{DynamicResource B.Status.Error.Icon}"/><Setter Property="BorderThickness" Value="2"/></Style>
   <!-- 다음에 열 글 칸을 미리 두는 자리. 보이지 않고 누르기 · Tab도 닿지 않지만 배치는 된다(배치된 글 칸이라야 입력기가 바로 붙는다) -->
   <Style x:Key="Plan.Spare" TargetType="Canvas"><Setter Property="Width" Value="0"/><Setter Property="Height" Value="0"/><Setter Property="Opacity" Value="0"/><Setter Property="ClipToBounds" Value="True"/><Setter Property="IsHitTestVisible" Value="False"/><Setter Property="KeyboardNavigation.TabNavigation" Value="None"/><Setter Property="KeyboardNavigation.ControlTabNavigation" Value="None"/><Setter Property="KeyboardNavigation.DirectionalNavigation" Value="None"/></Style>
+  <!-- 고치는 칸이 비었을 때의 예시 글자. 글을 치면(조합 중 포함) 사라진다. 글이 아니라 저장 · 문서에 들어가지 않는다 -->
+  <Style x:Key="Plan.Hint" TargetType="TextBlock" BasedOn="{StaticResource T.Body}">
+    <Setter Property="Foreground" Value="{DynamicResource B.Text.Tertiary}"/><Setter Property="TextWrapping" Value="NoWrap"/><Setter Property="TextTrimming" Value="CharacterEllipsis"/>
+    <Setter Property="VerticalAlignment" Value="Center"/><Setter Property="Margin" Value="6,0"/><Setter Property="IsHitTestVisible" Value="False"/><Setter Property="Visibility" Value="Collapsed"/>
+    <Style.Triggers><DataTrigger Binding="{Binding Text.Length, ElementName=Box}" Value="0"><Setter Property="Visibility" Value="Visible"/></DataTrigger></Style.Triggers>
+  </Style>
   <DataTemplate x:Key="Plan.Editor">
     <Grid>
       <Border x:Name="Frame" Style="{DynamicResource Plan.EditFrame}"/>
       <Canvas x:Name="Marks" IsHitTestVisible="False"/>
       <TextBox x:Name="Box" Style="{DynamicResource Plan.Box}"/>
+      <TextBlock x:Name="Hint" Style="{StaticResource Plan.Hint}"/>
     </Grid>
   </DataTemplate>
   <!-- 작업 일자: 글 + 요일, 오른쪽에 오류(아이콘 + 한 줄) · 달력. 오류도 같은 줄이라 표가 밀리지 않는다 -->
@@ -2557,6 +2570,7 @@ $script:stylesXaml = @'
       <Grid>
         <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
         <TextBox x:Name="Box" Style="{DynamicResource Plan.BoxOne}" TextWrapping="NoWrap" MaxWidth="160"/>
+        <TextBlock x:Name="Hint" Grid.ColumnSpan="3" Style="{StaticResource Plan.Hint}"/>
         <TextBlock x:Name="Weekday" Grid.Column="1" Style="{DynamicResource Plan.DateWeekday}"/>
         <DockPanel x:Name="Side" Grid.Column="2" HorizontalAlignment="Right" VerticalAlignment="Center" Visibility="Collapsed" Margin="8,0,0,0">
           <TextBlock DockPanel.Dock="Left" Text="&#xEB90;" Style="{DynamicResource Plan.StateIcon}"/><TextBlock x:Name="Error" Style="{DynamicResource Plan.DateError}"/>
@@ -2717,6 +2731,10 @@ function Get-WtShellXaml {
       <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
       <DockPanel x:Name="TitleBar" Height="{DynamicResource F.Chrome.Height}" Background="{DynamicResource B.Bg.Canvas}">
         <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+          <!-- 빠른 적기(등록한 켜진 탭이 있을 때만). 이름 · 툴팁은 등록한 것으로 셸이 쓴다 -->
+          <Button x:Name="CaptureButton" Style="{DynamicResource Btn.TitleAction}" WindowChrome.IsHitTestVisibleInChrome="True" Visibility="Collapsed" AutomationProperties.AutomationId="CaptureButton">
+            <TextBlock Text="&#xE70B;" Style="{DynamicResource T.TitleActionIcon}"/>
+          </Button>
           <Button x:Name="HelpButton" Style="{DynamicResource Btn.TitleAction}" WindowChrome.IsHitTestVisibleInChrome="True" ToolTip="도움말 (F1)" AutomationProperties.AutomationId="HelpButton" AutomationProperties.Name="도움말">
             <TextBlock Text="&#xE897;" Style="{DynamicResource T.TitleActionIcon}"/>
           </Button>
@@ -3670,12 +3688,24 @@ function New-WtMenuItem([string]$Text, [scriptblock]$OnClick, $Value, [switch]$C
     $item
 }
 
-# 하위 메뉴를 여는 머리 항목(오른쪽 ›). 하위 항목은 .Items에 New-WtMenuItem으로 넣는다
-function New-WtSubmenuItem([string]$Text, [int]$Icon) {
+# 하위 메뉴를 여는 머리 항목(오른쪽 ›). 하위 항목은 .Items에 New-WtMenuItem으로 넣는다.
+# -Fill: 펼칠 때마다 하위 항목을 만들어 돌려준다(항목이 많아 우클릭이 늦어질 때). $Value를 받는다
+function New-WtSubmenuItem([string]$Text, [int]$Icon, [scriptblock]$Fill, $Value) {
     $item = [System.Windows.Controls.MenuItem]::new()
     $item.Header = $Text
     Set-WtStyle $item 'Home.PinSubmenuItem'
     if ($Icon) { $item.Icon = New-WtMenuIcon $Icon }
+    if ($Fill) {
+        $item.Tag = @{ Fill = $Fill; Value = $Value }
+        [void]$item.Items.Add([System.Windows.Controls.MenuItem]::new())   # 항목이 하나는 있어야 펼칠 수 있다
+        $item.Add_SubmenuOpened({
+            param($s, $e)
+            if (-not [object]::ReferenceEquals($s, $e.OriginalSource)) { return }
+            $old = @($s.Items)
+            foreach ($entry in @(& $s.Tag.Fill $s.Tag.Value)) { [void]$s.Items.Add($entry) }
+            foreach ($entry in $old) { $s.Items.Remove($entry) }   # 새것을 먼저 넣는다(비면 하위 메뉴가 아니게 된다)
+        })
+    }
     $item
 }
 
@@ -3707,7 +3737,7 @@ function Open-WtButtonMenu($Button, [switch]$Right) {
 ↓ ↓ Enter가 엉뚱한 것(삭제)을 누른다. 마우스가 실제로 움직이거나 누를 때까지 메뉴가 마우스를 보지 않게 한다. 마우스로 연 메뉴는 그대로다.
 모든 메뉴의 열림을 한 곳(형식 처리기)에서 받는다. 입력 칸의 기본 메뉴도 들어가고, 메뉴를 만들고 여는 쪽은 할 일이 없다
 #>
-$script:menuGuard = $null   # @{ Menu; Parts(마우스를 보지 않게 한 것: 메뉴 · 하위 메뉴의 펼침); At(마우스 자리); Timer }
+$script:menuGuard = $null   # @{ Menu; Parts(마우스를 보지 않게 한 것: 메뉴의 안쪽 · 하위 메뉴의 펼침); At(마우스 자리); Timer }
 function Register-WtMenuGuard {
     # 형식 처리기는 프로세스에 한 번만 달 수 있다. 모듈을 다시 불러오면 할 일만 새 모듈 것으로 바꾼다
     $added = [AppDomain]::CurrentDomain.GetData('WtMenuGuard')
@@ -3716,13 +3746,19 @@ function Register-WtMenuGuard {
     $menuType = [System.Windows.Controls.ContextMenu]
     [System.Windows.EventManager]::RegisterClassHandler($menuType, $menuType::OpenedEvent, [System.Windows.RoutedEventHandler]{ param($s, $e) & ([AppDomain]::CurrentDomain.GetData('WtMenuGuard')) 'open' $s $e })
     [System.Windows.EventManager]::RegisterClassHandler($menuType, $menuType::ClosedEvent, [System.Windows.RoutedEventHandler]{ param($s, $e) & ([AppDomain]::CurrentDomain.GetData('WtMenuGuard')) 'close' $s $e })
-    [System.Windows.EventManager]::RegisterClassHandler($menuType, [System.Windows.UIElement]::PreviewMouseDownEvent, [System.Windows.Input.MouseButtonEventHandler]{ param($s, $e) & ([AppDomain]::CurrentDomain.GetData('WtMenuGuard')) 'press' $s $e })
+    [System.Windows.EventManager]::RegisterClassHandler($menuType, [System.Windows.Input.Mouse]::PreviewMouseDownOutsideCapturedElementEvent, [System.Windows.Input.MouseButtonEventHandler]{ param($s, $e) & ([AppDomain]::CurrentDomain.GetData('WtMenuGuard')) 'press' $s $e })
     [System.Windows.EventManager]::RegisterClassHandler([System.Windows.Controls.MenuItem], [System.Windows.Controls.MenuItem]::SubmenuOpenedEvent, [System.Windows.RoutedEventHandler]{ param($s, $e) & ([AppDomain]::CurrentDomain.GetData('WtMenuGuard')) 'sub' $s $e })
 }
 function Invoke-WtMenuGuard([string]$What, $Source, $EventInfo) {
     $byKeyboard = [System.Windows.Input.InputManager]::Current.MostRecentInputDevice -is [System.Windows.Input.KeyboardDevice]
     switch ($What) {
-        'open' { Stop-WtMenuGuard; if ($byKeyboard) { Add-WtMenuGuard $Source $Source } }
+        'open' {
+            # 메뉴 안쪽만 막는다. 메뉴 자신은 마우스를 잡고 있어, 막으면 WPF가 잡기를 놓고 메뉴를 바로 닫는다
+            Stop-WtMenuGuard
+            if (-not $byKeyboard) { return }
+            [void]$Source.ApplyTemplate()
+            if ([System.Windows.Media.VisualTreeHelper]::GetChildrenCount($Source)) { Add-WtMenuGuard $Source ([System.Windows.Media.VisualTreeHelper]::GetChild($Source, 0)) }
+        }
         'close' { if ($script:menuGuard -and [object]::ReferenceEquals($script:menuGuard.Menu, $Source)) { Stop-WtMenuGuard } }
         'sub' {
             if (-not $byKeyboard -or -not [object]::ReferenceEquals($Source, $EventInfo.OriginalSource)) { return }
@@ -3732,7 +3768,7 @@ function Invoke-WtMenuGuard([string]$What, $Source, $EventInfo) {
             if ($owner -and $popup -and $popup.Child) { Add-WtMenuGuard $owner $popup.Child }
         }
         'press' {
-            # 움직이지 않고 눌렀다. 메뉴 위면 이 누름으로 풀고(밖을 누른 것으로 보고 닫히지 않게) 떼는 것으로 항목이 눌린다
+            # 움직이지 않고 눌렀다. 안쪽을 막은 동안은 메뉴 위의 누름도 WPF가 밖을 누른 것으로 본다. 메뉴 위면 풀고(닫히지 않게) 떼는 것으로 항목이 눌린다
             if (-not $script:menuGuard) { return }
             $over = @($script:menuGuard.Parts | Where-Object { Test-WtPointerOver $_ }).Count -gt 0
             Stop-WtMenuGuard

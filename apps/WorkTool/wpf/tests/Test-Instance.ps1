@@ -298,6 +298,90 @@ exit 0
     Assert-WtInstance '빠른 적기 뒤: 앱 창을 다시 보면 지금 화면을 한 번만 새로 그리고, 평소 활성화에는 그리지 않는다' ($frontChecks.Quiet -and $frontChecks.Redrawn -and $frontChecks.Once) $frontChecks.Detail
     } } else { Write-Host 'SKIP 앞으로 가져오기 (Windows STA에서만)' }
 
+    # ---- 앱 창이 앞일 때: 타이틀바 단추 · Ctrl+Shift+M (가짜 탭, 창 없음) ----
+    if (Test-WtTestWpf) { Invoke-WtInstanceSection '앱 창의 빠른 적기' {
+    $buttonChecks = & $shell {
+        $saved = @{ Window = $script:window; Ui = $script:ui; Nav = $script:navButtons; Groups = $script:navGroups; Front = ${function:Show-WtMainFront} }
+        try {
+            & (Get-Module Addons) { $script:addons.Clear() }
+            function script:Show-WtMainFront { $global:wtInstanceProbe.Front++ }
+            $probe = $global:wtInstanceProbe; $probe.Captured = 0; $probe.Front = 0
+            $script:window = ConvertFrom-WtXaml $script:shellXaml
+            $script:window.Resources.MergedDictionaries.Add((New-WtThemeDictionary)); $script:window.Resources.MergedDictionaries.Add((Get-WtStyleDictionary))
+            $script:ui = Get-WtNamedElements $script:window $script:shellXaml
+            Initialize-WtShellButtons
+            Update-WtNav
+            $hidden = $script:ui.CaptureButton.Visibility -eq 'Collapsed'
+            $mods = [System.Windows.Input.ModifierKeys]
+            $keyOf = { param($key, $ime) [pscustomobject]@{ Key = [System.Windows.Input.Key]$key; ImeProcessedKey = [System.Windows.Input.Key]$(if ($ime) { $ime } else { 'None' }) } }
+            $noKey = Test-WtCaptureKey (& $keyOf 'M') ($mods::Control -bor $mods::Shift)
+            Register-WtAddon -Id 'cap-a' -Title '가짜 적기' -NewView { [System.Windows.Controls.Border]::new() } -QuickCapture @{ Name = '가짜 빠른 적기'; Open = { $global:wtInstanceProbe.Captured++ } }
+            Update-WtNav
+            $b = $script:ui.CaptureButton
+            $look = "$($b.Visibility)|$($b.ToolTip)|$([System.Windows.Automation.AutomationProperties]::GetName($b))|$($b.Parent.Children.IndexOf($b) + 1 -eq $b.Parent.Children.IndexOf($script:ui.HelpButton))|$($b.Content.Text -ceq [string][char]0xE70B)|$([System.Windows.Shell.WindowChrome]::GetIsHitTestVisibleInChrome($b))"
+            $keys = @((& $keyOf 'M'), ($mods::Control -bor $mods::Shift)), @((& $keyOf 'ImeProcessed' 'M'), ($mods::Control -bor $mods::Shift)), @((& $keyOf 'M'), $mods::Control), @((& $keyOf 'M'), ($mods::Control -bor $mods::Shift -bor $mods::Alt)),
+                @((& $keyOf 'N'), ($mods::Control -bor $mods::Shift)), @((& $keyOf 'ImeProcessed' 'N'), ($mods::Control -bor $mods::Shift))
+            $keyLook = @(foreach ($pair in $keys) { [int](Test-WtCaptureKey $pair[0] $pair[1]) }) -join ''
+            $pump = { [System.Windows.Threading.Dispatcher]::CurrentDispatcher.Invoke([Action]{ }, [System.Windows.Threading.DispatcherPriority]::Background) }
+            $b.RaiseEvent([System.Windows.RoutedEventArgs]::new([System.Windows.Controls.Button]::ClickEvent))
+            $later = $probe.Captured -eq 0; & $pump; $clicked = $probe.Captured -eq 1 -and $script:captureStale -and $probe.Front -eq 0
+            $utility = [pscustomobject]@{ Key = [System.Windows.Input.Key]::M; ImeProcessedKey = [System.Windows.Input.Key]::None; Handled = $false }
+            Invoke-WtUtilityKey $null $utility ($mods::Control -bor $mods::Shift); & $pump; $utilityOk = $utility.Handled -and $probe.Captured -eq 2
+            Set-WtSetting 'addons.disabled' @('cap-a'); Update-WtNav
+            $off = $b.Visibility -eq 'Collapsed' -and -not (Test-WtCaptureKey (& $keyOf 'M') ($mods::Control -bor $mods::Shift))
+            Set-WtSetting 'addons.disabled' @(); Update-WtNav
+            $back = $b.Visibility -eq 'Visible'
+            @{ Hidden = $hidden -and -not $noKey; Look = $look; Keys = $keyLook; Clicked = $later -and $clicked; Utility = $utilityOk; Off = $off -and $back; Detail = "$hidden/$noKey · $look · $keyLook · $later/$clicked · $utilityOk · $off/$back" }
+        } finally {
+            $script:window = $saved.Window; $script:ui = $saved.Ui; $script:navButtons = $saved.Nav; $script:navGroups = $saved.Groups
+            Set-Item function:script:Show-WtMainFront $saved.Front
+        }
+    }
+    # 닫은 뒤 포커스: 여는 동안 고치던 칸은 다른 프로그램으로 간 것처럼(새 포커스 없음) 떠나고, 앱 창이 다시 활성화되면 그 칸으로 돌아온다
+    $focusParams = [System.Windows.Interop.HwndSourceParameters]::new('Instance focus test'); $focusParams.WindowStyle = 0; $focusParams.Width = 300; $focusParams.Height = 200
+    $focusSource = [System.Windows.Interop.HwndSource]::new($focusParams)
+    $focusPanel = [System.Windows.Controls.StackPanel]::new(); $focusOne = [System.Windows.Controls.TextBox]::new(); $focusTwo = [System.Windows.Controls.TextBox]::new(); $focusThree = [System.Windows.Controls.Border]::new(); $focusThree.Focusable = $true; $focusThree.Height = 10
+    foreach ($x in $focusOne, $focusTwo, $focusThree) { [void]$focusPanel.Children.Add($x) }
+    $focusSource.RootVisual = $focusPanel; $focusPanel.Measure([System.Windows.Size]::new(300, 200)); $focusPanel.Arrange([System.Windows.Rect]::new(0, 0, 300, 200)); $focusPanel.UpdateLayout()
+    $global:wtInstanceProbe.Left = [Collections.Generic.List[string]]::new(); $global:wtInstanceProbe.Back = 0; $global:wtInstanceProbe.AtOpen = ''
+    $focusOne.Add_LostKeyboardFocus({ param($s, $e) $global:wtInstanceProbe.Left.Add($(if ($e.NewFocus) { 'other' } else { 'none' })) })
+    $focusChecks = & $shell {
+        param($One, $Two, $Three)
+        $saved = @{ Window = $script:window; Current = $script:current; From = $script:captureFrom; Front = ${function:Show-WtMainFront}; Stale = $script:captureStale }
+        try {
+            & (Get-Module Addons) { $script:addons.Clear() }
+            function script:Show-WtMainFront { }
+            $script:window = [System.Windows.Window]::new()
+            Register-WtAddon -Id 'cap-a' -Title '가짜 적기' -NewView { [System.Windows.Controls.Border]::new() } -FocusBack { $global:wtInstanceProbe.Back++ } `
+                -QuickCapture @{ Name = '가짜 빠른 적기'; Open = { $global:wtInstanceProbe.AtOpen += "$($null -eq [System.Windows.Input.Keyboard]::FocusedElement)"; [void]$global:wtInstanceFocus.Focus() } }
+            $script:current = 'cap-a'
+            $pump = { [System.Windows.Threading.Dispatcher]::CurrentDispatcher.Invoke([Action]{ }, [System.Windows.Threading.DispatcherPriority]::ContextIdle) }
+            # 여는 창의 칸(Three가 흉내)에 포커스가 갔다가 닫히면(포커스 없음) 앱 창이 활성화된다
+            $global:wtInstanceFocus = $Three
+            [void]$One.Focus(); Open-WtQuickCapture; $left = $global:wtInstanceProbe.Left -join ','
+            [System.Windows.Input.Keyboard]::ClearFocus(); $script:captureStale = $false; Invoke-WtMainActivated; & $pump
+            $back = $One.IsKeyboardFocused; $once = $null -eq $script:captureFrom
+            # 그사이 다른 칸을 눌렀으면 두지 않는다
+            [void]$One.Focus(); Open-WtQuickCapture; [void]$Two.Focus(); $script:captureStale = $false; Invoke-WtMainActivated; & $pump
+            $other = $Two.IsKeyboardFocused
+            # 요소가 없어졌으면 그 탭의 FocusBack
+            [void]$One.Focus(); Open-WtQuickCapture; $One.Visibility = 'Collapsed'; [System.Windows.Input.Keyboard]::ClearFocus(); $script:captureStale = $false; Invoke-WtMainActivated; & $pump
+            $asked = $global:wtInstanceProbe.Back
+            $One.Visibility = 'Visible'
+            # 앱 창에서 열지 않았으면(신호) 아무것도 하지 않는다
+            [void]$Two.Focus(); Invoke-WtQuickCapture; [System.Windows.Input.Keyboard]::ClearFocus(); $script:captureStale = $false; Invoke-WtMainActivated; & $pump
+            $signal = $null -eq [System.Windows.Input.Keyboard]::FocusedElement -or -not $Two.IsKeyboardFocused
+            "$left|$($global:wtInstanceProbe.AtOpen)|$back|$once|$other|$asked|$signal"
+        } finally { $script:window = $saved.Window; $script:current = $saved.Current; $script:captureFrom = $saved.From; $script:captureStale = $saved.Stale; Set-Item function:script:Show-WtMainFront $saved.Front }
+    } $focusOne $focusTwo $focusThree
+    $focusSource.RootVisual = $null; $focusSource.Dispose()
+    Assert-WtInstance '앱 창의 빠른 적기: 여는 동안 고치던 칸은 새 포커스 없이 떠나고, 닫으면 그 칸(없어졌으면 탭의 FocusBack)으로 돌아오며, 다른 칸을 눌렀거나 신호로 열었으면 두지 않는다' ($focusChecks -ceq 'none|TrueTrueTrueFalse|True|True|True|1|True') $focusChecks
+    Assert-WtInstance '앱 창의 빠른 적기: 등록한 켜진 탭이 있을 때만 도움말 왼쪽에 단추가 있고 이름 · 툴팁은 등록한 것이며, 끄면 단추도 키도 없다' (
+        $buttonChecks.Hidden -and $buttonChecks.Off -and $buttonChecks.Look -ceq 'Visible|가짜 빠른 적기 (Ctrl+Shift+M)|가짜 빠른 적기|True|True|True') $buttonChecks.Detail
+    Assert-WtInstance '앱 창의 빠른 적기: Ctrl+Shift+M(한글 조합 중인 키 포함)만 받고 다른 짝은 받지 않는다' ($buttonChecks.Keys -ceq '110000') $buttonChecks.Detail
+    Assert-WtInstance '앱 창의 빠른 적기: 단추 · 설정 · 도움말 창의 키는 누른 처리를 마친 뒤 등록한 것을 열고, 앱 창을 앞으로 가져오지 않는다' ($buttonChecks.Clicked -and $buttonChecks.Utility) $buttonChecks.Detail
+    } } else { Write-Host 'SKIP 앱 창의 빠른 적기 (Windows STA에서만)' }
+
     # ---- 앱이 꺼져 있을 때 -QuickMemo: 앱 창은 트레이에 숨긴 채 켜고 빠른 적기 창만 띄운다 ----
     # 실제 Start-WtApp을 돌린다. 창 보이기 · 트레이 아이콘 · 알림 창 보이기만 가짜로 바꿔 끼워 창을 띄우지 않는다.
     # 메시지 돌리기 안에서 도는 시험 타이머가 단계마다 상태를 적고, 마지막에 트레이 메뉴 「종료」로 끝낸다
@@ -448,6 +532,10 @@ exit 0
         $helpSource = [System.Windows.Interop.HwndSource]::new($helpParams); $helpSource.RootVisual = $helpRoot
         try {
             $page = New-WtHelpPage
+            Select-WtPageTab $page '단축키'
+            $keyTexts = @(Get-WtTestTexts $page.Tag.Tabs.SelectedItem.Content.Content)
+            $captureAt = [array]::IndexOf($keyTexts, 'Ctrl + Shift + M')
+            Assert-WtInstance '도움말 → 단축키: 공통에 빠른 적기 키가 등록한 이름으로 있다' ($captureAt -gt 0 -and $keyTexts[$captureAt + 1] -ceq '가짜 빠른 적기' -and $captureAt -lt [array]::IndexOf($keyTexts, 'F11')) ($keyTexts -join '|')
             Select-WtPageTab $page '정보'
             $helpRoot.Child = $page
             $helpRoot.Measure([System.Windows.Size]::new(944, 1400)); $helpRoot.Arrange([System.Windows.Rect]::new(0, 0, 944, 1400)); $helpRoot.UpdateLayout()

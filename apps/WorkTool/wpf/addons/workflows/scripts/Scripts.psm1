@@ -1721,7 +1721,8 @@ function New-WtFlowsList {
         })
     $tree.Add_ContextMenuOpening({
             param($s, $e)
-            $tag = if ($s.ContextMenu.Tag) { $s.ContextMenu.Tag } elseif ($s.SelectedItem) { $s.SelectedItem.Tag } else { $null }
+            # 키보드로 열면 고른 줄이다(앞서 우클릭한 줄이 남아 있다)
+            $tag = if ($e.CursorLeft -ge 0 -and $s.ContextMenu.Tag) { $s.ContextMenu.Tag } elseif ($s.SelectedItem) { $s.SelectedItem.Tag } else { $null }
             $shortcut = Get-WtFlowShortcut $tag
             if (-not $shortcut) { $e.Handled = $true; return }
             $s.ContextMenu.Items.Clear(); [void]$s.ContextMenu.Items.Add((New-WtHomePinMenuItem $shortcut))

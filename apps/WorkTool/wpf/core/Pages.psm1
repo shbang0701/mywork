@@ -766,7 +766,7 @@ function Show-WtFirstWorkSetup($Window, [string]$HomePage) {
     $overlay.Child = $page.Root
     [System.Windows.Controls.Grid]::SetRow($overlay, 1)
     $grid = $Window.Content.Child
-    $actions = @(foreach ($name in 'HelpButton','SettingsButton') {
+    $actions = @(foreach ($name in 'CaptureButton','HelpButton','SettingsButton') {
         $button = $Window.FindName($name)
         if ($button) { @{ Button = $button; Enabled = $button.IsEnabled }; $button.IsEnabled = $false }
     })
@@ -920,14 +920,12 @@ function New-WtHelpPage {
     [System.Windows.Controls.Grid]::SetIsSharedSizeScope($col, $true)
     [void](Add-WtChild $col (New-WtKeyRow '키' '하는 일' -Header))
     [void](Add-WtChild $col (New-WtKeySection '공통'))
-    foreach ($r in @(
-            @('Ctrl + 1 ~ 9', '메뉴 순서대로 화면 이동'),
-            @('Ctrl + Shift + B', '사이드바 접기 / 펼치기'),
-            @('F11', '전체 화면 (Esc로 나가기)'),
-            @('Ctrl + ,', '설정'),
-            @('F1', '도움말'))) {
-        [void](Add-WtChild $col (New-WtKeyRow $r[0] $r[1]))
-    }
+    $common = [System.Collections.Generic.List[object]]::new()
+    foreach ($r in @('Ctrl + 1 ~ 9', '메뉴 순서대로 화면 이동'), @('Ctrl + Shift + B', '사이드바 접기 / 펼치기')) { $common.Add($r) }
+    $capture = Get-WtQuickCapture
+    if ($capture) { $common.Add(@('Ctrl + Shift + M', $capture.QuickCapture.Name)) }
+    foreach ($r in @('F11', '전체 화면 (Esc로 나가기)'), @('Ctrl + ,', '설정'), @('F1', '도움말')) { $common.Add($r) }
+    foreach ($r in $common) { [void](Add-WtChild $col (New-WtKeyRow $r[0] $r[1])) }
     foreach ($g in @(Get-WtShortcutGroups)) {
         [void](Add-WtChild $col (New-WtKeySection $g.Title))
         $topic = ''

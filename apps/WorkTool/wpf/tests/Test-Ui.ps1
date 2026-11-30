@@ -696,7 +696,7 @@ try {
     $openMenu = { param($Menu) $Menu.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.ContextMenu]::OpenedEvent, $Menu)) }
     $closeMenu = { param($Menu) $Menu.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.ContextMenu]::ClosedEvent, $Menu)) }
     $openSub = { param($Item) $Item.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.MenuItem]::SubmenuOpenedEvent, $Item)) }
-    $pressMenu = { param($Menu) $press = [Windows.Input.MouseButtonEventArgs]::new($mouse, 0, [Windows.Input.MouseButton]::Left); $press.RoutedEvent = [Windows.UIElement]::PreviewMouseDownEvent; $Menu.RaiseEvent($press); $press.Handled }
+    $pressMenu = { param($Menu) $press = [Windows.Input.MouseButtonEventArgs]::new($mouse, 0, [Windows.Input.MouseButton]::Left); $press.RoutedEvent = [Windows.Input.Mouse]::PreviewMouseDownOutsideCapturedElementEvent; $Menu.RaiseEvent($press); $press.Handled }   # 안쪽을 막은 동안 WPF는 메뉴 위의 누름도 「잡은 것 밖」으로 본다
     $realPointer = & $uiModule { ${function:Get-WtPointerPosition} }; $realOver = & $uiModule { ${function:Test-WtPointerOver} }
     $realDevice = [Windows.Input.InputManager]::Current.MostRecentInputDevice
     try {
@@ -705,23 +705,26 @@ try {
         $still = { & $uiModule { Step-WtMenuGuard } }
         # 공통 메뉴 둘 · 입력 칸의 기본 메뉴처럼 앱이 만들지 않은 메뉴
         $kinds = [ordered]@{ 공통 = (New-WtContextMenu); 홈 = (New-WtHomePinContextMenu); 기본 = [Windows.Controls.ContextMenu]::new() }
+        # 메뉴의 안쪽만 막는다. 메뉴 자신(마우스를 잡는 것)을 막으면 WPF가 마우스 잡기를 놓아 키보드로 연 메뉴가 뜨자마자 닫힌다(11-30 노트북, 앱 전체)
+        foreach ($menu in $kinds.Values) { $menu.BeginInit(); $menu.EndInit(); [void]$menu.ApplyTemplate() }
+        $seesMouse = { param($Menu) if (-not $Menu.IsHitTestVisible) { 'X' } else { [int]([Windows.Media.VisualTreeHelper]::GetChild($Menu, 0).IsHitTestVisible) } }
         $seen = @(foreach ($name in $kinds.Keys) {
                 $menu = $kinds[$name]
-                & $setDevice $keyboard; & $openMenu $menu; $one = "$name$([int]$menu.IsHitTestVisible)"
-                & $still; $one += [int]$menu.IsHitTestVisible
-                & $movePointer; $one += [int]$menu.IsHitTestVisible
-                & $setDevice $mouse; & $openMenu $menu; "$one$([int]$menu.IsHitTestVisible)"
+                & $setDevice $keyboard; & $openMenu $menu; $one = "$name$(& $seesMouse $menu)"
+                & $still; $one += & $seesMouse $menu
+                & $movePointer; $one += & $seesMouse $menu
+                & $setDevice $mouse; & $openMenu $menu; "$one$(& $seesMouse $menu)"
             }) -join ' '
         Assert-WtTest '메뉴: 키보드로 열면 마우스가 실제로 움직일 때까지 멈춰 있는 마우스를 보지 않고, 마우스로 열면 바로 누를 수 있다' ($seen -ceq '공통0011 홈0011 기본0011') $seen
         # 키보드로 열고 닫은 뒤 마우스로 열기(움직이지 않고 우클릭만) · 열린 채 다른 메뉴를 마우스로 열기
-        & $setDevice $keyboard; & $openMenu $kinds.공통; & $closeMenu $kinds.공통; $closed = [int]$kinds.공통.IsHitTestVisible
+        & $setDevice $keyboard; & $openMenu $kinds.공통; & $closeMenu $kinds.공통; $closed = & $seesMouse $kinds.공통
         & $setDevice $keyboard; & $openMenu $kinds.공통; & $setDevice $mouse; & $openMenu $kinds.홈
-        $switched = "$([int]$kinds.공통.IsHitTestVisible)$([int]$kinds.홈.IsHitTestVisible)$([int](& $uiModule { $null -eq $script:menuGuard }))"
+        $switched = "$(& $seesMouse $kinds.공통)$(& $seesMouse $kinds.홈)$([int](& $uiModule { $null -eq $script:menuGuard }))"
         # 움직이지 않고 누르기: 메뉴 위면 그 누름으로 풀고(닫히지 않게 처리됨) 떼는 것으로 항목이 눌린다. 메뉴 밖이면 그대로 두어 닫힌다
         & $setDevice $keyboard; & $openMenu $kinds.공통; & $uiModule { $script:testOver = $true }
-        $pressOver = "$(& $pressMenu $kinds.공통)|$([int]$kinds.공통.IsHitTestVisible)"
+        $pressOver = "$(& $pressMenu $kinds.공통)|$(& $seesMouse $kinds.공통)"
         & $setDevice $keyboard; & $openMenu $kinds.공통; & $uiModule { $script:testOver = $false }
-        $pressOut = "$(& $pressMenu $kinds.공통)|$([int]$kinds.공통.IsHitTestVisible)"
+        $pressOut = "$(& $pressMenu $kinds.공통)|$(& $seesMouse $kinds.공통)"
         & $setDevice $mouse; & $openMenu $kinds.공통; & $uiModule { $script:testOver = $true }
         $pressMouse = "$(& $pressMenu $kinds.공통)"
         Assert-WtTest '메뉴: 닫히거나 다른 메뉴를 마우스로 열면 풀리고, 움직이지 않고 눌러도 먹는다. 마우스로 연 메뉴의 누름은 건드리지 않는다' (
@@ -737,13 +740,20 @@ try {
             $subSource.RootVisual = $subMenu; [void]$subMenu.ApplyTemplate(); $subMenu.Measure([Windows.Size]::new(300, 300)); $subMenu.Arrange([Windows.Rect]::new(0, 0, 300, 300)); $subMenu.UpdateLayout()
             $deep.Style = $subMenu.FindResource('Home.PinSubmenuItem'); [void]$deep.ApplyTemplate()
             $parts = @($head, $deep | ForEach-Object { $_.Template.FindName('PART_Popup', $_).Child })
-            $show = { "$([int]$subMenu.IsHitTestVisible)$(@($parts | ForEach-Object { [int]$_.IsHitTestVisible }) -join '')" }
+            $show = { "$(& $seesMouse $subMenu)$(@($parts | ForEach-Object { [int]$_.IsHitTestVisible }) -join '')" }
             & $setDevice $keyboard; & $openMenu $subMenu; & $openSub $head; & $openSub $deep; $subKey = & $show
             & $movePointer; $subKey += ' ' + (& $show)
             & $setDevice $keyboard; & $openSub $head; $subKey += ' ' + (& $show)   # 움직인 뒤 다시 → 로 펼치면 그 펼침만
             & $closeMenu $subMenu; $subKey += ' ' + (& $show)
             & $setDevice $mouse; & $openMenu $subMenu; & $openSub $head; $subMouse = & $show
         } finally { $subSource.Dispose() }
+        $global:uiFillCalls = [System.Collections.Generic.List[object]]::new()
+        $lazy = New-WtSubmenuItem '넣기' -Fill { param($v) $global:uiFillCalls.Add($v); foreach ($n in 1..3) { New-WtMenuItem "$v $n" { } }; New-WtSubmenuItem '더' } -Value '값'
+        $lazyBefore = "$($lazy.Items.Count)|$($global:uiFillCalls.Count)|$($lazy.HasItems)"
+        $raiseSub = { param($item) $item.RaiseEvent([System.Windows.RoutedEventArgs]::new([System.Windows.Controls.MenuItem]::SubmenuOpenedEvent)) }
+        & $raiseSub $lazy; & $raiseSub $lazy; & $raiseSub $lazy.Items[3]
+        $lazyLook = "$lazyBefore / $($lazy.Items.Count)|$($global:uiFillCalls -join ',')|$($lazy.Items[0].Header)"
+        Assert-WtTest '하위 메뉴: -Fill은 펼칠 때마다 항목을 새로 만들고, 만들 때와 그 안의 하위 메뉴를 펼칠 때는 부르지 않는다' ($lazyLook -ceq '1|0|True / 4|값,값|값 1') $lazyLook
         Assert-WtTest '하위 메뉴: 키보드로 펼치면 마우스가 움직일 때까지 그 펼침도 마우스를 보지 않고, 마우스로 펼치면 그대로' ($subKey -ceq '000 111 101 111' -and $subMouse -ceq '111') "$subKey / $subMouse"
         Assert-WtTest '메뉴: 켜 둔 지킴이가 남지 않는다' (& $uiModule { $null -eq $script:menuGuard })
     } finally {

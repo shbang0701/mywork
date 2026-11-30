@@ -73,10 +73,14 @@ function Remove-WtTestData($Test) {
     catch { Write-Warning "검사 임시 폴더를 지우지 못했습니다: $safe" }
 }
 
-# 저장 통로가 빌 때까지 기다린다. PC가 바쁘면 쓰기가 화면이 기다리는 시간을 넘길 수 있어, 파일을 바로 읽는 검사 앞에서 부른다
-function Wait-WtTestWrites([int]$Milliseconds = 5000) {
+# 저장 통로가 빌 때까지 기다린다. PC가 바쁘면 쓰기가 화면이 기다리는 시간을 넘길 수 있어, 파일을 바로 읽는 검사 앞에서 부른다.
+# 시간 안에 비지 않으면 멈춘다(그냥 지나가면 옛 파일을 읽고 엉뚱한 검사가 떨어진다)
+function Wait-WtTestWrites([int]$Milliseconds = 30000) {
     $watch = [System.Diagnostics.Stopwatch]::StartNew()
-    while ((Test-WtDataWriting) -and $watch.ElapsedMilliseconds -lt $Milliseconds) { Update-WtWork; Start-Sleep -Milliseconds 10 }
+    while (Test-WtDataWriting) {
+        if ($watch.ElapsedMilliseconds -ge $Milliseconds) { throw "검사: 저장 통로가 $([int]($Milliseconds / 1000))초 안에 비지 않았습니다." }
+        Update-WtWork; Start-Sleep -Milliseconds 10
+    }
 }
 
 # 화면 요소 아래의 글(TextBlock)을 모두 모은다. 화면에 무엇이 실렸는지 볼 때 쓴다

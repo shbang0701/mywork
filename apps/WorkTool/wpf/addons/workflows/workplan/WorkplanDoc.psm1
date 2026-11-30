@@ -47,9 +47,9 @@ $script:suggestQuery = [regex]::new('(?<![\p{L}\p{Nd}])@([^@{}\r\n]{0,30})\z')  
 $script:specs = [ordered]@{
     title = @{ Label = '작업 제목'; Kind = 'one'; Tokens = $false }
     author = @{ Label = '작성자'; Kind = 'one'; Tokens = $true }
-    date = @{ Label = '작업 일자'; Kind = 'date'; Tokens = $false }
+    date = @{ Label = '작업 일자'; Kind = 'date'; Tokens = $false; Hint = '예: 2026-12-04' }
     owner = @{ Label = '작업 담당'; Kind = 'one'; Tokens = $true }
-    time = @{ Label = '작업 시간'; Kind = 'one'; Tokens = $true }
+    time = @{ Label = '작업 시간'; Kind = 'one'; Tokens = $true; Hint = '예: 18:00 시작' }
     vendor = @{ Label = '협력업체'; Kind = 'one'; Tokens = $true }
     target = @{ Label = '대상 장비'; Kind = 'many'; Tokens = $true }
     dept = @{ Label = '요청 부서'; Kind = 'one'; Tokens = $true }
@@ -69,7 +69,7 @@ $script:onlyBlank = [regex]::new('\A\[ +\]\z')   # 빈칸 하나뿐인 글
 $script:headFields = @('title', 'author', 'date', 'owner', 'time', 'vendor', 'target', 'dept', 'kindText', 'number', 'version', 'reason', 'impact', 'prepare')
 $script:tailFields = @('criteria', 'procedure', 'notify', 'deadline')
 $script:stepParts = @{
-    time = @{ Label = '예정 구간'; Kind = 'many'; Tokens = $true; Center = $true }
+    time = @{ Label = '예정 구간'; Kind = 'many'; Tokens = $true; Center = $true; Hint = '예: 18:00, 10분' }
     body = @{ Label = '상세 작업'; Kind = 'body'; Tokens = $true }
     who = @{ Label = '담당'; Kind = 'many'; Tokens = $false; Center = $true }
 }
@@ -148,6 +148,11 @@ function New-WtPlanDocument([hashtable]$On) {
     $paper.Add_ContextMenuOpening({
             param($s, $e)
             $byMouse = $e.CursorLeft -ge 0
+            # 고치는 칸에서는 그 칸의 메뉴가 열린다(막지 않는다). 다른 곳을 마우스로 열면 고치던 칸을 닫는다
+            $edit = $script:doc.Edit
+            $isVisual = $e.OriginalSource -is [System.Windows.Media.Visual]
+            if ($edit -and $isVisual -and $edit.Box.IsAncestorOf($e.OriginalSource)) { return }
+            if ($edit -and $byMouse -and -not ($isVisual -and $edit.Root.IsAncestorOf($e.OriginalSource))) { Close-WtPlanCell; $s.UpdateLayout() }
             $phase = Find-WtPlanPhase $e.OriginalSource
             if ($phase -and $phase.ContextMenu) { Update-WtPlanPhaseMenu $phase; return }   # 그 단추의 메뉴가 열린다
             Update-WtPlanMenu $s.ContextMenu $e.OriginalSource $byMouse
@@ -163,7 +168,7 @@ function New-WtPlanDocument([hashtable]$On) {
 
 # 칸 하나. Slot(Border) 안에 보는 단추(View) 또는 고치는 칸이 들어간다
 function New-WtPlanCell([string]$Key, $Spec, $Slot, [string]$StepId, [string]$Label) {
-    $cell = @{ Key = $Key; Kind = $Spec.Kind; Tokens = [bool]$Spec.Tokens; Inline = [bool]$Spec.Inline; Center = [bool]$Spec.Center; Label = $Label; Step = $StepId; Slot = $Slot; View = $null; Button = $null; Sign = $null; HasRef = $false; HasDate = $false; Live = @(); Date = $null }
+    $cell = @{ Key = $Key; Kind = $Spec.Kind; Tokens = [bool]$Spec.Tokens; Inline = [bool]$Spec.Inline; Center = [bool]$Spec.Center; Hint = [string]$Spec.Hint; Label = $Label; Step = $StepId; Slot = $Slot; View = $null; Button = $null; Sign = $null; HasRef = $false; HasDate = $false; Live = @(); Date = $null }
     if ($Spec.Kind -eq 'date') {
         $cell.View = (Get-WtStyleDictionary)['Plan.DateView'].LoadContent()
         $cell.Date = @{}
@@ -879,11 +884,17 @@ function Open-WtPlanCell([string]$Key, $At, [switch]$NoFocus) {
     $root = if ($isDate) { (Get-WtStyleDictionary)['Plan.DateEditor'].LoadContent() } else { Get-WtPlanEditor }
     $session = @{ Cell = $cell; Root = $root; Box = $root.FindName('Box'); Frame = $root.FindName('Frame'); Marks = $root.FindName('Marks'); Title = $null; Text = $null
         Base = $null; Opened = $null; Last = $null; OpenedText = ''; Objects = $null; Before = ''; Composing = $false; Refilter = $false; Renumber = $false; Renumbering = $false; Canceled = $false; Picking = $false; Today = (Get-WtPlanDocToday).Date; TypedAt = 0L
-        Closing = $false; Closed = $false; Final = $null; Suggest = $null; Dismissed = -1; Menu = $null; Picker = $null; MarksQueued = $false; Touched = $false }
+        Closing = $false; Closed = $false; Final = $null; Suggest = $null; Dismissed = -1; Menu = $null; Insert = $null; Picker = $null; MarksQueued = $false; Touched = $false }
     $box = $session.Box
     $many = $cell.Kind -in 'many', 'body'
     if (-not $isDate) { Set-WtStyle $box $(if ($cell.Inline) { 'Plan.BoxInline' } elseif ($many) { 'Plan.Box' } else { 'Plan.BoxOne' }) }
     if ($cell.Center) { $box.TextAlignment = 'Center' }
+    if ($cell.Hint) {
+        $hint = $root.FindName('Hint')
+        $hint.Text = $cell.Hint
+        if ($cell.Center) { $hint.HorizontalAlignment = 'Center'; $hint.TextAlignment = 'Center'; $hint.TextWrapping = 'Wrap' }   # 좁은 칸은 두 줄로
+        [System.Windows.Automation.AutomationProperties]::SetHelpText($box, $cell.Hint)
+    }
     $box.Tag = $session
     $number = if ($cell.Step) { "$($doc.Numbers[$cell.Step])단계 " } else { '' }
     [System.Windows.Automation.AutomationProperties]::SetName($box, "$number$($cell.Label)")
@@ -1507,18 +1518,18 @@ function Get-WtPlanSuggestContext($Session, [int]$Caret = $Session.Box.CaretInde
 }
 
 # 고를 것: 자기를 뺀 단계 → 작업 일자 세 가지 → 현장 빈칸. 글을 더 치면 낱말이 모두 든 것만 남긴다
-function Get-WtPlanSuggestItems($Session, [string]$Query) {
+function Get-WtPlanSuggestItems($Session, [string]$Query) { , (Get-WtPlanInsertItems $Session.Text.Ids ([string]$Session.Cell.Step) $Query) }
+function Get-WtPlanInsertItems([object[]]$Ids, [string]$Own, [string]$Query = '') {
     $doc = $script:doc
     $date = ConvertFrom-WtDateText $doc.Plan.date
     $show = { param($raw) @(Split-WtWorkplanText $raw $doc.Plan $doc.Numbers | ForEach-Object Text) -join '' }
     # 번호는 열린 글이 쓰는 순서(Ids)로 보인다. 합치기로 순서가 바뀌어도 글 · 메뉴 · 저장이 한 순서를 쓴다
     $byId = @{}
     foreach ($step in $doc.Plan.steps) { $byId[$step.id] = $step }
-    $ids = $Session.Text.Ids
     $items = @(
-        for ($i = 0; $i -lt $ids.Count; $i++) {
-            $step = $byId[$ids[$i]]
-            if (-not $step -or $step.id -ceq $Session.Cell.Step) { continue }
+        for ($i = 0; $i -lt $Ids.Count; $i++) {
+            $step = $byId[$Ids[$i]]
+            if (-not $step -or $step.id -ceq $Own) { continue }
             $name = if ([string]$step.title) { & $show ([string]$step.title) } else { '이름 없음' }
             [pscustomobject]@{ Label = $name; Note = "$($i + 1)단계"; Id = $step.id; Insert = ''; Line = $false; Fixed = $false }
         }
@@ -1619,17 +1630,38 @@ function Complete-WtPlanSuggest($Session, $Item) {
     if (-not $Item -or $Session.Closed) { return }
     $context = Get-WtPlanSuggestContext $Session
     if (-not $context) { return }
+    Set-WtPlanInserted $Session $Item $context.Start ($Session.Box.CaretIndex - $context.Start)
+}
+# 고른 것을 그 자리(길이만큼은 갈아 끼움)에 넣는다
+function Set-WtPlanInserted($Session, $Item, [int]$Start, [int]$Length) {
     $insert = $Item.Insert
     if ($Item.Id) { $number = [array]::IndexOf([object[]]$Session.Text.Ids, $Item.Id) + 1; if (-not $number) { return }; $insert = "{${number}단계}" }
     $box = $Session.Box
-    $caret = $box.CaretIndex
     $box.BeginChange()
     try {
-        $box.Select($context.Start, $caret - $context.Start)
+        $box.Select($Start, $Length)
         $box.SelectedText = $insert
-        $box.Select($context.Start + $insert.Length, 0)
+        $box.Select($Start + $insert.Length, 0)
     } finally { $box.EndChange() }
     [void]$box.Focus()
+}
+# 우클릭 「넣기」: 커서 자리에(고른 글이 있으면 그 글 대신, 커서가 빈칸 · 자리표 안이면 그것 대신 — 쪼개지 않는다)
+function Add-WtPlanInsert($Session, $Item) {
+    if ($Session.Closed -or -not [object]::ReferenceEquals($script:doc.Edit, $Session)) { return }
+    Hide-WtPlanSuggest $Session
+    $start = $Session.Box.SelectionStart; $end = $start + $Session.Box.SelectionLength
+    $token = Get-WtPlanBoxToken $Session
+    if ($token -and ($end -gt $start -or ($start -gt $token.Start -and $end -lt $token.Start + $token.Length))) { $start = $token.Start; $end = $start + $token.Length }
+    Set-WtPlanInserted $Session $Item $start ($end - $start)
+}
+# 「넣기」의 하위 항목(@ 메뉴와 같다). $Value는 누른 항목과 함께 $Action에 간다
+function New-WtPlanInsertEntries([object[]]$Items, [scriptblock]$Action, [hashtable]$Value) {
+    foreach ($one in $Items) {
+        if ($one.Line) { [System.Windows.Controls.Separator]::new() }
+        $entry = New-WtMenuItem $one.Label $Action ($Value + @{ Item = $one })
+        $entry.InputGestureText = $one.Note
+        $entry
+    }
 }
 
 function Invoke-WtPlanSuggestKey($Session, $Key, [bool]$Ctrl, [bool]$Shift, [bool]$Alt) {
@@ -1663,7 +1695,11 @@ function Add-WtPlanBoxMenu($Session) {
 function Initialize-WtPlanBoxMenu($Session) {
     $specs = [System.Collections.Generic.List[object]]::new()
     if ($Session.Cell.Kind -eq 'body') { $specs.Add(@('command', '명령으로', '')); $specs.Add(@('text', '글로', '')) }
-    if ($Session.Cell.Tokens) { $specs.Add(@('site', '현장 빈칸으로', '')); $specs.Add(@('blank', '빈칸으로', '')) }
+    if ($Session.Cell.Tokens) {
+        $Session.Insert = New-WtSubmenuItem '넣기' -Fill { param($s) New-WtPlanInsertEntries (Get-WtPlanSuggestItems $s '') { param($v) Add-WtPlanInsert $v.Session $v.Item } @{ Session = $s } } -Value $Session
+        [void]$Session.Menu.Items.Add($Session.Insert); [void]$Session.Menu.Items.Add([System.Windows.Controls.Separator]::new())
+        $specs.Add(@('site', '현장 빈칸으로', '')); $specs.Add(@('blank', '빈칸으로', ''))
+    }
     if ($specs.Count) { $specs.Add($null) }
     foreach ($spec in @('Cut', '잘라내기', 'Ctrl+X'), @('Copy', '복사', 'Ctrl+C'), @('Paste', '붙여넣기', 'Ctrl+V'), $null, @('SelectAll', '모두 선택', 'Ctrl+A')) { $specs.Add($spec) }
     foreach ($spec in $specs) {
@@ -1683,7 +1719,7 @@ function Update-WtPlanBoxMenu($Session) {
     $clip = $false
     try { $clip = [System.Windows.Clipboard]::ContainsText() } catch { }
     foreach ($item in $Session.Menu.Items) {
-        if ($item -isnot [System.Windows.Controls.MenuItem]) { continue }
+        if ($item -isnot [System.Windows.Controls.MenuItem] -or [object]::ReferenceEquals($item, $Session.Insert)) { continue }
         $why = switch ($item.Tag.Value.Action) {
             'command' { if ($null -eq $line) { '단계 이름 아래의 줄에서 쓸 수 있습니다.' } elseif ($line.Command) { '이미 명령입니다.' } }
             'text' { if ($null -eq $line) { '단계 이름 아래의 줄에서 쓸 수 있습니다.' } elseif (-not $line.Command) { '이미 글입니다.' } }
@@ -1823,6 +1859,15 @@ function Add-WtPlanMenuItems($Menu, $Cell, $Hit, [string]$Id) {
         $phase = New-WtSubmenuItem '구간'
         foreach ($name in $script:phases) { [void]$phase.Items.Add((New-WtMenuItem $name $act @{ What = 'phase'; Arg = @($Id, $name) } -Checked:($doc.Plan.steps[$index].phase -ceq $name))) }
         $groups.Add(@($up, $down, $phase))
+    }
+    if ($Cell -and $Cell.Tokens) {
+        # 단계를 잇달아 넣는 ↓ ↓ Enter가 밀리지 않게 뒤에 둔다. 칸을 누른 자리에서 열고 넣는다(빈칸뿐인 칸이면 그 빈칸 대신)
+        $groups.Add(@(New-WtSubmenuItem '넣기' -Value @{ Key = $Cell.Key; Step = [string]$Cell.Step; At = $Hit } -Fill {
+            param($v)
+            New-WtPlanInsertEntries (Get-WtPlanInsertItems @($script:doc.Plan.steps | ForEach-Object id) $v.Step) { param($v) if (Open-WtPlanCell $v.Key $v.At) { Add-WtPlanInsert $script:doc.Edit $v.Item } } $v
+        }))
+    }
+    if ($Id) {
         $remove = New-WtMenuItem '삭제' $act @{ What = 'remove'; Arg = $Id } -Danger; $remove.InputGestureText = 'Delete'
         $groups.Add(@($remove))
     }
