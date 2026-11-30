@@ -2036,7 +2036,7 @@ try {
     $viewNow = $hosts[-1].Root
     foreach ($d in @($viewNow.Resources.MergedDictionaries)) { if ($d -isnot [type]) { $frame.Resources.MergedDictionaries.Add($d) } }
     $hosts[-1].Source.RootVisual = $frame; $hosts[-1].Root = $frame; $slot.Content = $viewNow; Sync-WtTestView
-    function Invoke-WtTestAway([scriptblock]$Leave) { & $Leave; $slot.Content = [System.Windows.Controls.TextBlock]::new(); Sync-WtTestView 1; [void](& (Get-WtAddon -Id 'workflows').Refresh $viewNow); $slot.Content = $viewNow; Sync-WtTestView 1 }
+    function Invoke-WtTestAway([scriptblock]$Leave, [scriptblock]$Meanwhile) { & $Leave; $slot.Content = [System.Windows.Controls.TextBlock]::new(); Sync-WtTestView 1; if ($Meanwhile) { & $Meanwhile }; [void](& (Get-WtAddon -Id 'workflows').Refresh $viewNow); $slot.Content = $viewNow; Sync-WtTestView 1 }
     function Get-WtTestPlace { $edit = (Get-WtTestDoc).Edit; if ($edit) { "$($edit.Cell.Key)|$($edit.Box.IsKeyboardFocused)|$($edit.Box.CaretIndex)|$($edit.Box.Text)" } else { '-' } }
     $places = @()
     foreach ($leave in { }, { [void]$navButton.Focus() }) {
@@ -2046,9 +2046,46 @@ try {
     [void](Open-WtTestCell 'date'); (Get-WtTestBox).Text = '2026-12-11'; (Get-WtTestBox).CaretIndex = 10; Invoke-WtTestAway { }; $places += Get-WtTestPlace; Close-WtTestCell
     [void](Open-WtTestCell 'reason'); Close-WtTestCell; [void]$doc.Cells['title'].Button.Focus(); Start-Sleep -Milliseconds 1600; Invoke-WtTestAway { [void]$navButton.Focus() }; $places += Get-WtTestPlace
     [void](Open-WtTestCell 'reason'); Invoke-WtTestAway { & $mod { param($id) Open-WtPlanItem $id } $other.id }; $places += Get-WtTestPlace
+    & $mod { param($id) Open-WtPlanItem $id } $rest.id; Sync-WtTestView 1
+    [void](Open-WtTestCell 'reason'); Invoke-WtTestAway { } { & $mod { param($id) Open-WtPlanItem $id } $other.id }; $places += Get-WtTestPlace
     $savedPlace = @((Get-WtTestSaved $rest.id).steps | Where-Object id -CEQ 'b2c3')[0]
     Assert-WtTest 'WPF 다른 화면에 다녀옴: 고치던 칸이 그 커서로 다시 열려 포커스를 받고, 고치지 않던 때 · 다른 계획서면 그대로다' (
-        ($places -join ' ; ') -ceq "b2c3/body|True|4|서비스 정지`r`n친 글 ; b2c3/body|True|4|서비스 정지`r`n친 글 ; date|True|10|2026-12-11 ; - ; -" -and (@($savedPlace.lines | ForEach-Object text) -join ',') -ceq '친 글') ($places -join ' ; ')
+        ($places -join ' ; ') -ceq "b2c3/body|True|4|서비스 정지`r`n친 글 ; b2c3/body|True|4|서비스 정지`r`n친 글 ; date|True|10|2026-12-11 ; - ; - ; -" -and (@($savedPlace.lines | ForEach-Object text) -join ',') -ceq '친 글') ($places -join ' ; ')
+    # 다음에 열 글 칸은 미리 하나만 두고 옮겨 쓴다. 입력기는 배치된 글 칸에만 붙는다(붙기 전에 친 한글의 첫 글자는 빠진다)
+    Reset-WtTestRest; $doc = Get-WtTestDoc; Sync-WtTestView
+    # 입력기가 붙었는지는 WPF 안쪽에만 있다. 판이 바뀌어 못 보면 $null
+    $hasStore = {
+        param($b)
+        $flags = [System.Reflection.BindingFlags]'NonPublic,Instance'
+        $editor = [System.Windows.Controls.Primitives.TextBoxBase].GetProperty('TextEditor', $flags)
+        $store = if ($editor) { $editor.PropertyType.GetField('_textstore', $flags) }
+        if ($store) { $null -ne $store.GetValue($editor.GetValue($b)) }
+    }
+    $spareBox = { $doc.Spare.FindName('Box') }
+    $spareOne = & $spareBox
+    $spareLook = "$($doc.SpareHost.Children.Count)|$($spareOne.IsVisible)|$($doc.SpareHost.Opacity)|$($doc.SpareHost.IsHitTestVisible)|$($spareOne.IsKeyboardFocused)|$(& $hasStore $spareOne)"
+    $usedHost = & $docMod { [void](Open-WtPlanCell 'b2c3/body'); $script:doc.SpareHost.Children.Count }; $usedBox = Get-WtTestBox
+    $spareUsed = "$([object]::ReferenceEquals($usedBox, $spareOne))|$usedHost|$($usedBox.IsKeyboardFocused)|$($usedBox.CanUndo)|$(& $hasStore $usedBox)"
+    Sync-WtTestView
+    $nextBox = & $spareBox
+    $spareNext = "$($doc.SpareHost.Children.Count)|$(-not [object]::ReferenceEquals($nextBox, $usedBox))|$($nextBox.Text)|$($nextBox.Tag)|$(& $hasStore $nextBox)"
+    # 앞 칸의 글 · 실행 취소 · 손잡이가 다음 칸으로 넘어가지 않는다
+    $usedBox.Text = "앞 칸`r`n글"; [void](Send-WtTestKey 'Tab'); Sync-WtTestView
+    $tabBox = Get-WtTestBox
+    $spareTab = "$([object]::ReferenceEquals($tabBox, $nextBox))|$((Get-WtTestDoc).Edit.Cell.Key)|$($tabBox.Text)|$($tabBox.CanUndo)|$($tabBox.SelectionStart)|$($doc.SpareHost.Children.Count)"
+    Add-WtTestTyping '덧'; $spareTab += "|$((Get-WtTestDoc).Edit.Box.Text)"; [void]$tabBox.Undo(); $spareTab += "|$($tabBox.Text)|$($tabBox.CanUndo)"; Add-WtTestTyping '덧'
+    [void](Send-WtTestKey 'Escape'); $spareEsc = "$($null -eq (Get-WtTestDoc).Edit)|$(@((Get-WtTestPlan).steps | Where-Object id -CEQ 'b2c3')[0].who)|$(@((Get-WtTestPlan).steps | Where-Object id -CEQ 'b2c3')[0].title)"
+    # 쉴 틈 없이 이어 열면(미리 둔 것이 아직 없음) 그때 만든다. 작업 일자 칸은 자기 모양을 쓴다
+    $quick = foreach ($key in 'title', 'author', 'date', 'reason', 'a1b2/body') { [void](Open-WtTestCell $key); "$((Get-WtTestDoc).Edit.Cell.Key):$((Get-WtTestBox).IsKeyboardFocused)" }
+    Close-WtTestCell; Sync-WtTestView
+    $spareEnd = "$($doc.SpareHost.Children.Count)|$(@((Get-WtTestDoc).Cells.Values | Where-Object { $_.Kind -cne 'date' -and -not [object]::ReferenceEquals($_.Slot.Child, $_.Button) }).Count)"
+    # Tab으로 닿지 않는다: 제목 칸의 앞 · 끝 칸의 뒤로 나가도 미리 둔 칸에 서지 않는다
+    $reach = foreach ($pair in @('title', 'Previous'), @('deadline', 'Next'), @('title', 'First'), @('title', 'Last')) { [void]$doc.Cells[$pair[0]].Button.Focus(); [void]$doc.Cells[$pair[0]].Button.MoveFocus([System.Windows.Input.TraversalRequest]::new($pair[1])); [object]::ReferenceEquals([System.Windows.Input.Keyboard]::FocusedElement, (& $spareBox)) }
+    $noStore = $null -eq (& $hasStore $nextBox)
+    if ($noStore) { Write-Host 'SKIP 입력기가 붙었는지(이 판의 WPF 안쪽을 볼 수 없음)'; $spareLook = $spareLook -replace '\|$', '|True'; $spareUsed = $spareUsed -replace '\|$', '|True'; $spareNext = $spareNext -replace '\|$', '|True' }
+    Assert-WtTest 'WPF 글 칸: 다음에 열 칸 하나를 안 보이게 배치해 두고(입력기가 붙음) 옮겨 쓰며, 앞 칸의 글 · 실행 취소가 넘어가지 않고 Tab으로 닿지 않는다' (
+        $spareLook -ceq '1|True|0|False|False|True' -and $spareUsed -ceq 'True|0|True|False|True' -and $spareNext -ceq '1|True|||True' -and $spareTab -ceq 'True|b2c3/who|작업 담당|False|5|1|작업 담당덧|작업 담당|False' -and
+        $spareEsc -ceq 'True|작업 담당|앞 칸' -and ($quick -join ' ') -ceq 'title:True author:True date:True reason:True a1b2/body:True' -and $spareEnd -ceq '1|0' -and ($reach -join '') -ceq 'FalseFalseFalseFalse') "$spareLook / $spareUsed / $spareNext / $spareTab / $spareEsc / $($quick -join ' ') / $spareEnd / $($reach -join '')"
     Assert-WtTest 'WPF 작업계획서: 실사용 베타에서 나온 것을 돌리는 동안 뜻밖의 오류가 없었다' (-not (Get-WtTestMods).Count) ((Get-WtTestMods) -join '; ')
 } finally {
     foreach ($k in $hosts) { if ($k.Source) { $k.Source.RootVisual = $null; $k.Source.Dispose() } }

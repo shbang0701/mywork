@@ -2531,6 +2531,8 @@ $script:stylesXaml = @'
   <Style x:Key="Plan.BoxInline" TargetType="TextBox" BasedOn="{StaticResource Plan.BoxOne}"><Setter Property="Padding" Value="0"/><Setter Property="MinHeight" Value="20"/><Setter Property="MinWidth" Value="72"/><Setter Property="TextWrapping" Value="NoWrap"/></Style>
   <Style x:Key="Plan.EditFrame" TargetType="Border"><Setter Property="Background" Value="{DynamicResource B.Bg.Subtle}"/><Setter Property="BorderBrush" Value="{DynamicResource B.Accent}"/><Setter Property="BorderThickness" Value="2"/></Style>
   <Style x:Key="Plan.EditFrame.Error" TargetType="Border"><Setter Property="Background" Value="{DynamicResource B.Bg.Surface}"/><Setter Property="BorderBrush" Value="{DynamicResource B.Status.Error.Icon}"/><Setter Property="BorderThickness" Value="2"/></Style>
+  <!-- 다음에 열 글 칸을 미리 두는 자리. 보이지 않고 누르기 · Tab도 닿지 않지만 배치는 된다(배치된 글 칸이라야 입력기가 바로 붙는다) -->
+  <Style x:Key="Plan.Spare" TargetType="Canvas"><Setter Property="Width" Value="0"/><Setter Property="Height" Value="0"/><Setter Property="Opacity" Value="0"/><Setter Property="ClipToBounds" Value="True"/><Setter Property="IsHitTestVisible" Value="False"/><Setter Property="KeyboardNavigation.TabNavigation" Value="None"/><Setter Property="KeyboardNavigation.ControlTabNavigation" Value="None"/><Setter Property="KeyboardNavigation.DirectionalNavigation" Value="None"/></Style>
   <DataTemplate x:Key="Plan.Editor">
     <Grid>
       <Border x:Name="Frame" Style="{DynamicResource Plan.EditFrame}"/>

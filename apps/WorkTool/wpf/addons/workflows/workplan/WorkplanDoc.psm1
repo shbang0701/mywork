@@ -104,6 +104,8 @@ function New-WtPlanDocument([hashtable]$On) {
     foreach ($x in $line, $grip, $plus) { $x.Visibility = 'Collapsed'; [void]$over.Children.Add($x) }
     [void]$paper.Children.Add($flow); [void]$paper.Children.Add($over)
     $scroll.Content = $paper
+    $spareHost = [System.Windows.Controls.Canvas]::new(); Set-WtStyle $spareHost 'Plan.Spare'
+    [void]$root.Children.Add($spareHost)
     [void]$root.Children.Add($scroll)
 
     $script:styles = Get-WtStyleDictionary
@@ -111,7 +113,7 @@ function New-WtPlanDocument([hashtable]$On) {
         Root = $root; Scroll = $scroll; Paper = $paper; Flow = $flow; Over = $over; Grip = $grip; Plus = $plus; Line = $line
         On = $(if ($On) { $On } else { @{} }); Plan = $null; Numbers = $null; ReadOnly = $false; DateText = ''
         Cells = [System.Collections.Specialized.OrderedDictionary]::new([StringComparer]::Ordinal); Rows = [System.Collections.Generic.Dictionary[string, object]]::new([StringComparer]::Ordinal)
-        Steps = $null; Kinds = @(); Bad = @{}; Edit = $null; Building = $false; Built = 0; Tail = $null; ShownDate = ''; ShownNumbers = $null; PlusAt = $null; Draws = 0; Drag = $null; DragTimer = $null; Current = ''; Room = 8; At = $null; Left = $null; Quiet = $false
+        Steps = $null; Kinds = @(); Bad = @{}; Edit = $null; Building = $false; Built = 0; Tail = $null; ShownDate = ''; ShownNumbers = $null; PlusAt = $null; Draws = 0; Drag = $null; DragTimer = $null; Current = ''; Room = 8; At = $null; Left = $null; Quiet = $false; SpareHost = $spareHost; Spare = $null; SpareAsked = $false
     }
     Set-WtPlanColumns $root
     if (-not $script:scaleHandler) {
@@ -233,6 +235,7 @@ function Set-WtPlanDocument($Plan, [switch]$ReadOnly, [string]$DateText = '') {
     $doc.Plan = $Plan; $doc.ReadOnly = [bool]$ReadOnly; $doc.DateText = $DateText; $doc.Bad = @{}; $doc.Building = $false; $doc.Built = 0; $doc.Tail = $null; $doc.Steps = $null; $doc.Current = ''
     $doc.Scroll.ScrollToTop()
     if ($null -eq $Plan) { return }
+    if (-not $doc.ReadOnly) { Request-WtPlanEditor }
     $doc.Numbers = Get-WtWorkplanNumbers $Plan
     $doc.ShownDate = [string]$Plan.date; $doc.ShownNumbers = $doc.Numbers
     $styles = Get-WtStyleDictionary
@@ -762,7 +765,7 @@ function Open-WtPlanCell([string]$Key, $At, [switch]$NoFocus) {
     if (-not $cell -or $cell.Slot.Visibility -ne 'Visible') { return $false }   # 기타가 아닐 때의 기타 내용
     Set-WtPlanCurrent $cell.Step
     $isDate = $cell.Kind -eq 'date'
-    $root = (Get-WtStyleDictionary)[$(if ($isDate) { 'Plan.DateEditor' } else { 'Plan.Editor' })].LoadContent()
+    $root = if ($isDate) { (Get-WtStyleDictionary)['Plan.DateEditor'].LoadContent() } else { Get-WtPlanEditor }
     $session = @{ Cell = $cell; Root = $root; Box = $root.FindName('Box'); Frame = $root.FindName('Frame'); Marks = $root.FindName('Marks'); Title = $null; Text = $null
         Base = $null; Opened = $null; Last = $null; OpenedText = ''; Objects = $null; Before = ''; Composing = $false; Refilter = $false; Renumber = $false; Renumbering = $false; Canceled = $false; Picking = $false; Today = (Get-WtPlanDocToday).Date; TypedAt = 0L
         Closing = $false; Closed = $false; Final = $null; Suggest = $null; Dismissed = -1; Menu = $null; Picker = $null; MarksQueued = $false; Touched = $false }
@@ -791,7 +794,30 @@ function Open-WtPlanCell([string]$Key, $At, [switch]$NoFocus) {
     }
     Request-WtPlanMarks $session
     Request-WtPlanCaret $session
+    Request-WtPlanEditor
     $true
+}
+
+# 다음에 열 글 칸을 미리 만들어 둔다. 입력기는 글 칸이 배치된 뒤에야 붙어서, 연 때 만들면 Tab 뒤 바로 친 한글의 첫 글자가 빠진다
+function Request-WtPlanEditor {
+    $doc = $script:doc
+    if ($doc.Spare -or $doc.SpareAsked) { return }
+    $doc.SpareAsked = $true
+    [void]$doc.Root.Dispatcher.BeginInvoke([System.Windows.Threading.DispatcherPriority]::ContextIdle, [Action]{
+            $doc = $script:doc
+            $doc.SpareAsked = $false
+            if ($doc.Spare) { return }
+            $doc.Spare = (Get-WtStyleDictionary)['Plan.Editor'].LoadContent()
+            [void]$doc.SpareHost.Children.Add($doc.Spare)
+        })
+}
+function Get-WtPlanEditor {
+    $doc = $script:doc
+    $spare = $doc.Spare
+    if (-not $spare) { return (Get-WtStyleDictionary)['Plan.Editor'].LoadContent() }
+    $doc.Spare = $null
+    $doc.SpareHost.Children.Clear()
+    $spare
 }
 
 # 열린 칸의 글을 정하고, 닫을 때 되돌릴 짝(번호 ↔ 단계 id, 줄의 명령 표시)을 든다
@@ -814,7 +840,10 @@ function Initialize-WtPlanSession($Session) {
         }
     }
     $Session.OpenedText = [string]$text
+    # 미리 둔 글 칸은 화면에 있어서 글을 넣는 것도 실행 취소에 남는다(Ctrl+Z로 칸이 비게 된다). 넣는 동안 끈다
+    $Session.Box.IsUndoEnabled = $false
     $Session.Box.Text = $Session.OpenedText.Replace("`n", "`r`n")
+    $Session.Box.IsUndoEnabled = $true
     $Session.Before = $Session.Box.Text
     $Session.Base = Get-WtPlanCellValue $cell
     $Session.Opened = $Session.Base; $Session.Last = $Session.Base
