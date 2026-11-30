@@ -1191,6 +1191,8 @@ function Get-WtWorkplanFileName($Plan, [string[]]$Existing) {
     $date = ConvertFrom-WtDateText $Plan.date
     if ($null -eq $date) { throw '파일 이름을 만들려면 작업 일자가 필요합니다.' }
     $title = if ([string]::IsNullOrWhiteSpace($Plan.title)) { '제목없음' } else { $script:invalidFileChar.Replace($Plan.title, '_') }
+    # 60자까지. 글자 쌍(이모지 등)이 걸리면 그 글자를 뺀다
+    if ($title.Length -gt 60) { $title = $title.Substring(0, $(if ([char]::IsHighSurrogate($title[59])) { 59 } else { 60 })) }
     $prefix = "작업계획서_${title}_$($date.ToString('yyyyMMdd', $script:inv))_v"
     $max = 0L
     foreach ($build in $Plan.builds) {
