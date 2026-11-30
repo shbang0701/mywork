@@ -2140,7 +2140,7 @@ try {
     $walked = "$(Get-WtTestFound 'criteria')|$($null -eq (Get-WtTestDoc).Edit)|$($f.Query.IsKeyboardFocused)"
     Assert-WtTest 'WPF 찾기: Enter · Shift+Enter · F3으로 문서 순서대로 다음 · 이전, 끝이면 처음으로 돌며 칸은 열지 않고 포커스는 찾기 칸에 있다' (($walk -join ' ') -ceq '5/10 6/10 7/10 6/10 10/10 1/10 10/10' -and $walked -ceq '[SRV-02]_|True|True') "$($walk -join ' ') / $walked"
     # 치는 동안: 멈춘 뒤 마지막 글로 찾는다. 빈 글 · 없는 글 · 틀린 식
-    $f.Query.Text = 'SRV'; $f.Query.Text = 'SRV-0'; $pendingCount = $f.Count.Text; Wait-WtTestFind; $typedCount = $f.Count.Text
+    $f.Query.Text = '없'; $f.Query.Text = 'SRV-0'; $pendingCount = "$($f.Count.Text)$(Get-WtTestFound 'criteria')"; Wait-WtTestFind; $typedCount = $f.Count.Text
     Set-WtTestQuery '없는 글'; $noneLook = "$($f.Count.Text)|$($f.One.IsEnabled)|$($f.All.ToolTip)|$(Get-WtTestFound 'title')"
     Set-WtTestQuery ''; $emptyLook = "$($f.Count.Text)|$($f.All.IsEnabled)"
     $f.Regex.IsChecked = $true; Set-WtTestQuery '('; $badLook = "$($f.Count.Text)|$($f.Count.ToolTip)|$([System.Windows.Controls.Validation]::GetHasError($f.Query))|$($f.All.ToolTip)"
@@ -2148,7 +2148,7 @@ try {
     $f.Regex.IsChecked = $false; Set-WtTestQuery 'srv-02'; $f.Case.IsChecked = $true; Sync-WtTestView 1; $caseLook = "$($f.Count.Text)|$(Get-WtSetting 'workplan.find.case')|$(Get-WtSetting 'memo.find.case')"
     $null = Send-WtTestKey 'C' 'Alt'; Sync-WtTestView 1; $caseLook += "|$($f.Case.IsChecked)|$($f.Count.Text)"
     Assert-WtTest 'WPF 찾기: 멈춘 뒤 찾고, 없는 글 · 빈 글 · 틀린 식은 이유와 함께 바꾸기를 끄며, 정규식 · 대소문자 구분을 기억한다(메모와 따로)' (
-        $pendingCount -ceq '10/10' -and $typedCount -ceq '10/10' -and $noneLook -ceq '0개|False|찾은 것이 없습니다.|' -and $emptyLook -ceq '|False' -and
+        $pendingCount -ceq '10/10[SRV-02]_' -and $typedCount -ceq '10/10' -and $noneLook -ceq '0개|False|찾은 것이 없습니다.|' -and $emptyLook -ceq '|False' -and
         $badLook -ceq '식 오류|닫는 괄호 )가 모자랍니다.|True|찾기 식을 고치면 바꿀 수 있습니다.' -and $regexLook -clike '*/1|False|*10.0.0.20*' -and $caseLook -ceq '1/1|True||False|3/10') "$pendingCount $typedCount / $noneLook / $emptyLook / $badLook / $regexLook / $caseLook"
     # 바꾸기: 하나씩, 모두. 한 번의 실행 취소, 명령 표시가 남고 자리표는 그대로, 확인이 다시 돈다
     Reset-WtTestFind; $doc = Get-WtTestDoc; $f = Get-WtTestFind

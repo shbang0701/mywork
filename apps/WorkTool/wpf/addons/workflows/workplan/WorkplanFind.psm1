@@ -18,6 +18,8 @@ function New-WtPlanFind([hashtable]$On) {
     if ($script:find) { $script:find.Timer.Stop() }
     $find = New-WtFindBar 'workplan.find' 'Plan-Find'
     Set-WtStyle $find.Rows 'Plan.FindRows'
+    foreach ($pair in @($find.Query, '찾을 글'), @($find.Replace, '바꿀 글')) { [System.Windows.Automation.AutomationProperties]::SetName($pair[0], $pair[1]) }
+    [System.Windows.Automation.AutomationProperties]::SetLiveSetting($find.Count, 'Polite')
     $find.On = $On
     $find.Hits = @(); $find.At = -1        # 찾은 자리 · 지금 자리(-1이면 없음)
     $find.Anchor = $null                   # 여기부터 찾는다: @{ Key; Line; Start }
