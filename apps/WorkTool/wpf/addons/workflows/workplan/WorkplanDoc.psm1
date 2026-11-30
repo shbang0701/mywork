@@ -148,6 +148,11 @@ function New-WtPlanDocument([hashtable]$On) {
     $paper.Add_ContextMenuOpening({
             param($s, $e)
             $byMouse = $e.CursorLeft -ge 0
+            # 고치는 칸에서는 그 칸의 메뉴가 열린다(막지 않는다). 다른 곳을 마우스로 열면 고치던 칸을 닫는다
+            $edit = $script:doc.Edit
+            $isVisual = $e.OriginalSource -is [System.Windows.Media.Visual]
+            if ($edit -and $isVisual -and $edit.Box.IsAncestorOf($e.OriginalSource)) { return }
+            if ($edit -and $byMouse -and -not ($isVisual -and $edit.Root.IsAncestorOf($e.OriginalSource))) { Close-WtPlanCell; $s.UpdateLayout() }
             $phase = Find-WtPlanPhase $e.OriginalSource
             if ($phase -and $phase.ContextMenu) { Update-WtPlanPhaseMenu $phase; return }   # 그 단추의 메뉴가 열린다
             Update-WtPlanMenu $s.ContextMenu $e.OriginalSource $byMouse
@@ -1859,7 +1864,7 @@ function Add-WtPlanMenuItems($Menu, $Cell, $Hit, [string]$Id) {
         # 단계를 잇달아 넣는 ↓ ↓ Enter가 밀리지 않게 뒤에 둔다. 칸을 누른 자리에서 열고 넣는다(빈칸뿐인 칸이면 그 빈칸 대신)
         $groups.Add(@(New-WtSubmenuItem '넣기' -Value @{ Key = $Cell.Key; Step = [string]$Cell.Step; At = $Hit } -Fill {
             param($v)
-            New-WtPlanInsertEntries (Get-WtPlanInsertItems @($script:doc.Plan.steps.id) $v.Step) { param($v) if (Open-WtPlanCell $v.Key $v.At) { Add-WtPlanInsert $script:doc.Edit $v.Item } } $v
+            New-WtPlanInsertEntries (Get-WtPlanInsertItems @($script:doc.Plan.steps | ForEach-Object id) $v.Step) { param($v) if (Open-WtPlanCell $v.Key $v.At) { Add-WtPlanInsert $script:doc.Edit $v.Item } } $v
         }))
     }
     if ($Id) {

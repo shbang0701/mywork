@@ -959,8 +959,8 @@ try {
         $e.Handled
     }
     function Add-WtTestImeBreak { $b = Get-WtTestBox; $i = $b.CaretIndex; $b.Select($i, 0); $b.SelectedText = "`r`n"; $b.Select($i + 2, 0) }   # 입력기가 확정 뒤에 이어 넣은 줄바꿈
-    function Send-WtTestMenu($Element) {
-        $e = [Activator]::CreateInstance([System.Windows.Controls.ContextMenuEventArgs], [System.Reflection.BindingFlags]'NonPublic,Instance', $null, [object[]]@($Element, $true, -1.0, -1.0), $null)
+    function Send-WtTestMenu($Element, [double]$At = -1) {   # $At: 마우스로 연 자리(없으면 키보드)
+        $e = [Activator]::CreateInstance([System.Windows.Controls.ContextMenuEventArgs], [System.Reflection.BindingFlags]'NonPublic,Instance', $null, [object[]]@($Element, $true, $At, $At), $null)
         $e.RoutedEvent = [System.Windows.Controls.ContextMenuService]::ContextMenuOpeningEvent
         $Element.RaiseEvent($e)
         $e.Handled
@@ -2271,6 +2271,18 @@ try {
         $subLabels -ceq $atLabels -and $subLabels.Contains('-,작업 일자=') -and $inserted -ceq '이상 시 {1단계} 확인|10|True|이상 시 여기 확인' -and $noInsert -and $ownStep -and
         ($inToken -join '|') -ceq '앞 {현장} 뒤|앞 {현장} 뒤|앞 {현장} 뒤|앞 {현장}{작업일} 뒤|앞 {작업일}{현장} 뒤' -and
         $viewLook -ceq 'reason|앞 {작업일8}뒤|앞 {작업일8}뒤|{현장}|비정상 시 {단계:a1b2} 복구{단계:a1b2}') "$subLabels // $atLabels // $inserted // $noInsert $ownStep // $($inToken -join '|') // $viewLook"
+    # 우클릭이 실제로 열리는 길: 칸의 메뉴 열기 신호는 문서까지 올라간다
+    Reset-WtTestRest; $doc = Get-WtTestDoc; Set-WtTestCell 'reason' '앞 [   ] 뒤'; Sync-WtTestView
+    [void](Open-WtTestCell 'impact'); $route = "$(Send-WtTestMenu (Get-WtTestBox))|$($doc.Edit.Cell.Key)|$($doc.Edit.Menu.Items[0].Header)|"
+    (Get-WtTestBox).Text = '고치던 글'
+    $route += "$(Send-WtTestMenu $doc.Cells['reason'].Button 5)|$($null -eq $doc.Edit)|$((Get-WtTestPlan).fields.impact)|$(@($doc.Paper.ContextMenu.Items | ForEach-Object Header) -contains '넣기')"
+    Assert-WtTest 'WPF 고치는 칸의 우클릭: 그 칸의 메뉴가 열리고(문서가 막지 않는다), 다른 칸을 우클릭하면 고치던 칸을 닫고(저장) 그 칸의 메뉴가 열린다' (
+        $route -ceq 'False|impact|넣기|False|True|고치던 글|True') $route
+    # 단계가 없는 계획서
+    & $mod { $next = $script:plan.PSObject.Copy(); $next.steps = @(); Set-WtPlan $next $script:plan @() }; Sync-WtTestView 1; $doc = Get-WtTestDoc
+    $noStep = & $labels (& $insertOf (& $viewMenu 'reason' $null))
+    [void](Open-WtTestCell 'reason'); & $docMod { Update-WtPlanBoxMenu $script:doc.Edit }; $noStep2 = & $labels (& $insertOf $doc.Edit.Menu); Close-WtTestCell -Cancel
+    Assert-WtTest 'WPF 넣기: 단계가 없으면 작업 일자와 현장 빈칸만' ($noStep -ceq '작업 일자=2026-12-04 (금),작업 일자, 파일 이름용=20261204,작업 일자, 문장용=12월 4일 (금),현장에서 적을 빈칸=[      ]' -and $noStep2 -ceq $noStep) "$noStep / $noStep2"
     # 구간: 올리거나 포커스를 주면 펼침 표시가 보이고 자리 폭은 그대로다
     Reset-WtTestRest; $doc = Get-WtTestDoc; $phase = $doc.Rows['a1b2'].Phase; Sync-WtTestView
     $glyph = $phase.Template.FindName('Chevron', $phase)
