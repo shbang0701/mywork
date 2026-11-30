@@ -2717,6 +2717,10 @@ function Get-WtShellXaml {
       <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
       <DockPanel x:Name="TitleBar" Height="{DynamicResource F.Chrome.Height}" Background="{DynamicResource B.Bg.Canvas}">
         <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+          <!-- 빠른 적기(등록한 켜진 탭이 있을 때만). 이름 · 툴팁은 등록한 것으로 셸이 쓴다 -->
+          <Button x:Name="CaptureButton" Style="{DynamicResource Btn.TitleAction}" WindowChrome.IsHitTestVisibleInChrome="True" Visibility="Collapsed" AutomationProperties.AutomationId="CaptureButton">
+            <TextBlock Text="&#xE70B;" Style="{DynamicResource T.TitleActionIcon}"/>
+          </Button>
           <Button x:Name="HelpButton" Style="{DynamicResource Btn.TitleAction}" WindowChrome.IsHitTestVisibleInChrome="True" ToolTip="도움말 (F1)" AutomationProperties.AutomationId="HelpButton" AutomationProperties.Name="도움말">
             <TextBlock Text="&#xE897;" Style="{DynamicResource T.TitleActionIcon}"/>
           </Button>

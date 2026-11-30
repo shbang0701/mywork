@@ -148,6 +148,7 @@ function Show-WtUtilityPage([ValidateSet('_settings','_help')][string]$Id, [stri
 
 function Invoke-WtUtilityKey($Window, $Event, $Modifiers = [System.Windows.Input.Keyboard]::Modifiers) {
     if ($Event.Handled) { return }
+    if (Test-WtCaptureKey $Event $Modifiers) { $Event.Handled = $true; Request-WtQuickCapture; return }
     if ($Event.Key -eq 'F1') { Select-WtPage '_help'; $Event.Handled = $true; return }
     if (($Modifiers -band [System.Windows.Input.ModifierKeys]::Control) -and $Event.Key -eq 'OemComma') {
         Select-WtPage '_settings'; $Event.Handled = $true; return
@@ -193,6 +194,7 @@ function Invoke-WtShellKey($KeyArgs) {
     $key = if ($KeyArgs.Key -eq 'System') { $KeyArgs.SystemKey } else { $KeyArgs.Key }
     $shift = ([System.Windows.Input.Keyboard]::Modifiers -band [System.Windows.Input.ModifierKeys]::Shift) -ne 0
     if ($ctrl -and $shift -and $key -eq 'B') { Switch-WtPanelCycle; $KeyArgs.Handled = $true; return }
+    if (Test-WtCaptureKey $KeyArgs ([System.Windows.Input.Keyboard]::Modifiers)) { $KeyArgs.Handled = $true; Request-WtQuickCapture; return }
     if ($key -eq 'F11') { Switch-WtFullScreen; $KeyArgs.Handled = $true; return }
     if ($key -eq 'Escape' -and $script:fullscreen) { Switch-WtFullScreen; $KeyArgs.Handled = $true; return }
     if ($key -eq 'F1') { Select-WtPage '_help'; $KeyArgs.Handled = $true; return }
@@ -362,6 +364,7 @@ function Update-WtNav {
         }
     }
     Update-WtNavBadges
+    Update-WtCaptureButton
 }
 
 # 한 출처가 실패해도 다른 배지·상태 항목은 계속 계산한다.
@@ -799,6 +802,27 @@ function Invoke-WtQuickCapture {
     }
 }
 
+# 앱 창이 앞일 때의 빠른 적기: 프로세스를 새로 띄우지 않고 바로 연다(타이틀바 단추 · Ctrl+Shift+M). 등록한 켜진 탭이 없으면 단추도 키도 없다
+function Update-WtCaptureButton {
+    $button = $script:ui.CaptureButton
+    if (-not $button) { return }
+    $addon = Get-WtQuickCapture
+    $button.Visibility = if ($addon) { 'Visible' } else { 'Collapsed' }
+    if (-not $addon) { return }
+    $button.ToolTip = "$($addon.QuickCapture.Name) (Ctrl+Shift+M)"
+    [System.Windows.Automation.AutomationProperties]::SetName($button, $addon.QuickCapture.Name)
+}
+
+# Ctrl+Shift+M인지. 한글 조합 중이면 입력기가 가져간 키로 온다(조합은 포커스가 옮겨 가며 맺는다)
+function Test-WtCaptureKey($KeyArgs, [System.Windows.Input.ModifierKeys]$Modifiers) {
+    if ($Modifiers -ne ([System.Windows.Input.ModifierKeys]::Control -bor [System.Windows.Input.ModifierKeys]::Shift)) { return $false }
+    $key = if ($KeyArgs.Key -eq 'ImeProcessed') { $KeyArgs.ImeProcessedKey } else { $KeyArgs.Key }
+    $key -eq 'M' -and $null -ne (Get-WtQuickCapture)
+}
+
+# 누른 키 · 단추의 처리를 마친 뒤 연다
+function Request-WtQuickCapture { [void]$script:window.Dispatcher.BeginInvoke([System.Windows.Threading.DispatcherPriority]::Input, [Action]{ Invoke-WtQuickCapture }) }
+
 # 앱 창이 활성화될 때: 잠깐 맨 위로 둔 것을 풀고, 빠른 적기로 데이터가 바뀐 뒤면 지금 화면을 한 번 새로 그린다(홈 바로 가기 · 메모 목록)
 function Invoke-WtMainActivated {
     Clear-WtFrontHold
@@ -1106,6 +1130,7 @@ function Initialize-WtShellButtons {
     $script:ui.CloseButton.Add_Click({ $script:window.Close() })
     $script:ui.SettingsButton.Add_Click({ Select-WtPage '_settings' })
     $script:ui.HelpButton.Add_Click({ Select-WtPage '_help' })
+    $script:ui.CaptureButton.Add_Click({ Request-WtQuickCapture })
 }
 
 # -ScriptPath: 진입 파일(바로 가기 대상 글에 쓴다). -Instance: 진입 스크립트의 한 번만 뜨기 신호 손잡이(없으면 신호를 받지 않는다)
