@@ -69,6 +69,17 @@ try {
     [void](& $addon.Refresh $view)
     Wait-WtDocJobs
     Assert-WtTest 'WPF 문서: 맨 위 폴더를 연다' ((& $docsModule { $script:current }) -eq $docRoot -and (& $docsModule { $script:ui.List.Items.Count }) -eq 4) "(cur=$(& $docsModule { $script:current }) err=$(& $docsModule { $script:ui.Error }))"
+    # 우클릭한 적이 있어도 키보드(Shift+F10)로 열면 고른 줄의 메뉴다(11-30 노트북: 앞서 우클릭한 줄을 홈에 고정했다)
+    $menuFor = & $docsModule {
+        $list = $script:ui.List; $list.ContextMenu.Tag = $list.Items[0]; $list.SelectedIndex = 1
+        foreach ($at in -1.0, 5.0) {
+            $e = [Activator]::CreateInstance([System.Windows.Controls.ContextMenuEventArgs], [System.Reflection.BindingFlags]'NonPublic,Instance', $null, [object[]]@($list, $true, $at, $at), $null)
+            $e.RoutedEvent = [System.Windows.Controls.ContextMenuService]::ContextMenuOpeningEvent; $list.RaiseEvent($e)
+            "$($e.Handled)|$($list.Items.IndexOf(($list.Items | Where-Object Path -CEQ $list.ContextMenu.Items[0].Tag.Shortcut.Key)))"
+        }
+        $list.ContextMenu.Tag = $null; $list.SelectedIndex = -1
+    }
+    Assert-WtTest 'WPF 문서: 키보드로 연 메뉴는 고른 줄, 마우스로 연 메뉴는 누른 줄의 것이다' (($menuFor -join ',') -ceq 'False|1,False|0') ($menuFor -join ',')
     & $docsModule { Open-WtDocEntry ($script:entries | Where-Object Name -eq '운영') }
     Wait-WtDocJobs
     Assert-WtTest 'WPF 문서: 폴더로 들어가면 트리도 따라간다' ((& $docsModule { $script:current }) -like '*\운영' -and (& $docsModule { $script:ui.Tree.SelectedItem.Tag.Path }) -like '*\운영' -and (& $docsModule { $script:ui.PathText.Text }) -eq '문서 루트 › 운영')

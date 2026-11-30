@@ -531,6 +531,20 @@ try {
     & $mod { Set-WtFlowNote '' }
     $top = & $mod { @($script:ui.Tree.Items | ForEach-Object { $_.Header.Children[1].Text }) }
     Assert-WtTest 'WPF 업무: 목록은 저장한 업무 · 스크립트 폴더 · 없는 폴더 표시' ($top.Count -eq 3 -and $top[0] -eq '저장한 업무' -and $top[1] -eq '스크립트 폴더' -and $top[2] -eq '없는 폴더 · 폴더 없음') ($top -join ' / ')
+    # 우클릭한 적이 있어도 키보드(Shift+F10)로 열면 고른 줄의 메뉴다
+    $menuFor = & $mod {
+        $tree = $script:ui.Tree; $was = $script:filling; $script:filling = $true
+        $queue = [System.Collections.Generic.Queue[object]]::new(); foreach ($n in $tree.Items) { $queue.Enqueue($n) }; $leaf = $null
+        while ($queue.Count -and -not $leaf) { $n = $queue.Dequeue(); if ($n.Tag.Kind -eq 'script') { $leaf = $n } else { foreach ($c in $n.Items) { $queue.Enqueue($c) } } }
+        $leaf.IsSelected = $true; $tree.ContextMenu.Tag = $tree.Items[0].Tag   # 앞서 우클릭한 것: 메뉴가 없는 머리 줄
+        foreach ($at in -1.0, 5.0) {
+            $e = [Activator]::CreateInstance([System.Windows.Controls.ContextMenuEventArgs], [System.Reflection.BindingFlags]'NonPublic,Instance', $null, [object[]]@($tree, $true, $at, $at), $null)
+            $e.RoutedEvent = [System.Windows.Controls.ContextMenuService]::ContextMenuOpeningEvent; $tree.RaiseEvent($e)
+            "$($e.Handled)|$($tree.ContextMenu.Items[0].Tag.Shortcut.Key -ceq "script:$($leaf.Tag.Path)")"
+        }
+        $tree.ContextMenu.Tag = $null; $leaf.IsSelected = $false; $script:filling = $was
+    }
+    Assert-WtTest 'WPF 업무: 키보드로 연 메뉴는 고른 줄, 마우스로 연 메뉴는 누른 줄의 것이다(머리 줄은 없음)' (($menuFor -join ',') -ceq 'False|True,True|True') ($menuFor -join ',')
     & $mod { $script:testHelp = $script:ui.HelpPanel.Children[0]; Update-WtFlowsView }
     Assert-WtTest 'WPF 업무: 같은 도움말·실행 기록은 요소를 재사용한다' (& $mod { [object]::ReferenceEquals($script:testHelp,$script:ui.HelpPanel.Children[0]) })
     & $mod { $script:testNode = $script:ui.Tree.Items[1]; $script:testNode.IsExpanded = $false; $script:testNode.IsSelected = $true; Update-WtFlowsView }
