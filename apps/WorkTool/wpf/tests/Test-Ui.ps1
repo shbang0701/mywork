@@ -696,7 +696,7 @@ try {
     $openMenu = { param($Menu) $Menu.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.ContextMenu]::OpenedEvent, $Menu)) }
     $closeMenu = { param($Menu) $Menu.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.ContextMenu]::ClosedEvent, $Menu)) }
     $openSub = { param($Item) $Item.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.MenuItem]::SubmenuOpenedEvent, $Item)) }
-    $pressMenu = { param($Menu) $press = [Windows.Input.MouseButtonEventArgs]::new($mouse, 0, [Windows.Input.MouseButton]::Left); $press.RoutedEvent = [Windows.UIElement]::PreviewMouseDownEvent; $Menu.RaiseEvent($press); $press.Handled }
+    $pressMenu = { param($Menu) $press = [Windows.Input.MouseButtonEventArgs]::new($mouse, 0, [Windows.Input.MouseButton]::Left); $press.RoutedEvent = [Windows.Input.Mouse]::PreviewMouseDownOutsideCapturedElementEvent; $Menu.RaiseEvent($press); $press.Handled }   # 안쪽을 막은 동안 WPF는 메뉴 위의 누름도 「잡은 것 밖」으로 본다
     $realPointer = & $uiModule { ${function:Get-WtPointerPosition} }; $realOver = & $uiModule { ${function:Test-WtPointerOver} }
     $realDevice = [Windows.Input.InputManager]::Current.MostRecentInputDevice
     try {

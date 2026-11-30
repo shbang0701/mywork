@@ -3746,7 +3746,7 @@ function Register-WtMenuGuard {
     $menuType = [System.Windows.Controls.ContextMenu]
     [System.Windows.EventManager]::RegisterClassHandler($menuType, $menuType::OpenedEvent, [System.Windows.RoutedEventHandler]{ param($s, $e) & ([AppDomain]::CurrentDomain.GetData('WtMenuGuard')) 'open' $s $e })
     [System.Windows.EventManager]::RegisterClassHandler($menuType, $menuType::ClosedEvent, [System.Windows.RoutedEventHandler]{ param($s, $e) & ([AppDomain]::CurrentDomain.GetData('WtMenuGuard')) 'close' $s $e })
-    [System.Windows.EventManager]::RegisterClassHandler($menuType, [System.Windows.UIElement]::PreviewMouseDownEvent, [System.Windows.Input.MouseButtonEventHandler]{ param($s, $e) & ([AppDomain]::CurrentDomain.GetData('WtMenuGuard')) 'press' $s $e })
+    [System.Windows.EventManager]::RegisterClassHandler($menuType, [System.Windows.Input.Mouse]::PreviewMouseDownOutsideCapturedElementEvent, [System.Windows.Input.MouseButtonEventHandler]{ param($s, $e) & ([AppDomain]::CurrentDomain.GetData('WtMenuGuard')) 'press' $s $e })
     [System.Windows.EventManager]::RegisterClassHandler([System.Windows.Controls.MenuItem], [System.Windows.Controls.MenuItem]::SubmenuOpenedEvent, [System.Windows.RoutedEventHandler]{ param($s, $e) & ([AppDomain]::CurrentDomain.GetData('WtMenuGuard')) 'sub' $s $e })
 }
 function Invoke-WtMenuGuard([string]$What, $Source, $EventInfo) {
@@ -3768,7 +3768,7 @@ function Invoke-WtMenuGuard([string]$What, $Source, $EventInfo) {
             if ($owner -and $popup -and $popup.Child) { Add-WtMenuGuard $owner $popup.Child }
         }
         'press' {
-            # 움직이지 않고 눌렀다. 메뉴 위면 이 누름으로 풀고(밖을 누른 것으로 보고 닫히지 않게) 떼는 것으로 항목이 눌린다
+            # 움직이지 않고 눌렀다. 안쪽을 막은 동안은 메뉴 위의 누름도 WPF가 밖을 누른 것으로 본다. 메뉴 위면 풀고(닫히지 않게) 떼는 것으로 항목이 눌린다
             if (-not $script:menuGuard) { return }
             $over = @($script:menuGuard.Parts | Where-Object { Test-WtPointerOver $_ }).Count -gt 0
             Stop-WtMenuGuard
