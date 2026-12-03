@@ -1424,6 +1424,109 @@ try {
         [void](Test-EdContract $ed '조합 중 Enter 목록')
     }
 
+    Invoke-EdCase 'Ime-DeferredLeave' {
+        $ed = New-EdEditor
+        $ed.OnLeave = { param($one) $one.TestLeft++; $one.Saved = Get-WtMemoEditorText $one }
+        $outside = [System.Windows.Controls.Button]::new()
+        [void]$edHost.Children.Add($outside)
+        Set-EdText $ed ('```text', '가', '```' -join "`n")
+        Open-EdAt $ed 1 1
+        Sync-EdUi
+        $island = $ed.Island
+        Send-EdComposition $ed Start
+        [void]$outside.Focus()
+        Assert-Ed '한글 입력 중 이탈: 포커스 이벤트가 돌아올 때까지 입력칸이 원래 문서에 붙어 있다' (
+            $outside.IsKeyboardFocused -and [object]::ReferenceEquals($island.Holder.Child, $ed.IslandBox) -and $ed.TestLeft -eq 0)
+        # 입력기가 마지막 음절과 줄바꿈을 반영한 뒤에만 원문을 거두고 저장해야 한다.
+        $ed.IslandBox.SelectedText = "나`r`n다"
+        Sync-EdUi
+        $expected = '```text', '가나', '다', '```' -join "`n"
+        Assert-Ed '한글 입력 중 이탈: 마지막 음절까지 한 번 저장하고 포커스는 밖에 둔다' (
+            $ed.Saved -ceq $expected -and (Get-EdText $ed) -ceq $expected -and -not $ed.Island -and $ed.TestLeft -eq 1 -and $outside.IsKeyboardFocused
+        ) "저장=[$($ed.Saved)] 본문=[$(Get-EdText $ed)] 섬=$([bool]$ed.Island) 횟수=$($ed.TestLeft) 외부포커스=$($outside.IsKeyboardFocused)"
+        [void](Test-EdContract $ed '한글 코드 블록 이탈')
+
+        Open-EdAt $ed 1 0
+        Sync-EdUi
+        $island = $ed.Island
+        $ed.IslandBox.Select(0, 3)
+        [void]$outside.Focus()
+        [void]$ed.IslandBox.Focus()
+        Sync-EdUi
+        Assert-Ed '이탈 직후 복귀: 입력칸과 선택을 유지한다' (
+            [object]::ReferenceEquals($ed.Island, $island) -and $ed.IslandBox.SelectionLength -eq 3 -and $ed.TestLeft -eq 1)
+        [void]$outside.Focus()
+        Set-WtMemoEditorText $ed '다음 메모'
+        Open-EdAt $ed 0 0
+        Sync-EdUi
+        Assert-Ed '메모 교체: 이전 이탈 예약은 새 메모를 닫거나 저장하지 않는다' (
+            $ed.IslandBox.IsKeyboardFocused -and $ed.Island -and (Get-EdText $ed) -ceq '다음 메모' -and $ed.TestLeft -eq 1)
+    }
+
+    Invoke-EdCase 'Ime-PendingTarget' {
+        $ed = New-EdEditor
+        Set-EdText $ed '- 가'
+        Open-EdAt $ed 0 3
+        Send-EdComposition $ed Start
+        & $em { param($box) Add-WtMemoImePending $box 'enter' } $ed.IslandBox
+        $ed.IslandBox.SelectedText = "`r`n"; $ed.IslandBox.Select($ed.IslandBox.Text.Length, 0)
+        Sync-EdUi
+        Assert-Ed '한글 목록: 디스패처가 돌아도 조합이 계속되는 동안에는 줄을 고치지 않는다' ((Get-EdText $ed) -ceq "- 가`n")
+        Send-EdComposition $ed End '가'
+        Sync-EdUi
+        Assert-Ed '한글 목록: 조합이 확정되면 한 번만 목록을 이어 쓴다' ((Get-EdText $ed) -ceq "- 가`n- ")
+
+        foreach ($mode in 'live', 'source') {
+            Set-WtMemoEditorMode $ed $mode
+            Set-WtMemoEditorText $ed '- 가'
+            Set-WtMemoEditorFocus $ed -End
+            $box = Get-EdBox $ed
+            & $em { param($b) Add-WtMemoImePending $b 'enter' } $box
+            # 같은 TextBox를 쓰는 다음 메모가 마침 줄바꿈으로 끝나도 옛 Enter를 적용하면 안 된다.
+            Set-WtMemoEditorText $ed "- 다른 항목`r`n"
+            if ($mode -eq 'live') {
+                & $em { param($x) Open-WtMemoIsland $x 0 2 1 0 } $ed
+            }
+            $box.Select($box.Text.Length, 0)
+            Sync-EdUi
+            Assert-Ed "한글 Enter 예약: $mode 새 메모에는 이전 목록 처리를 하지 않는다" ((Get-EdText $ed) -ceq "- 다른 항목`n")
+        }
+    }
+
+    Invoke-EdCase 'Ime-BlockFocusHandoff' {
+        $ed = New-EdEditor
+        $ed.IslandBox.Add_LostKeyboardFocus({
+            param($s, $e)
+            $x = $s.Tag
+            if ($x.CommitOnBlur -and $x.Island -and $x.Live.Document.Blocks.Contains($x.Island.Holder)) {
+                $s.SelectedText = '글'
+                $x.CommitOnBlur = $false
+            }
+        })
+        foreach ($target in 'block', 'undo', 'source') {
+            Set-EdText $ed "한`n`n다음"
+            Open-EdAt $ed 0 1
+            Sync-EdUi
+            $ed.CommitOnBlur = $true
+            $expected = "한글`n`n다음"
+            switch ($target) {
+                'block' { Open-EdAt $ed 2 0 }
+                'source' { Set-WtMemoEditorMode $ed 'source' }
+                'undo' {
+                    $ed.IslandBox.SelectedText = ' '
+                    $ed.IslandBox.Select($ed.IslandBox.Text.Length, 0)
+                    Invoke-EdCommand $ed 'Ctrl+Z'
+                    Assert-Ed '실행 취소: 포커스 이동 중 확정된 글자로 실행 취소 기록이 섞이지 않는다' ((Get-EdText $ed) -ceq "한`n`n다음")
+                    Invoke-EdCommand $ed 'Ctrl+Y'
+                    $expected = "한 글`n`n다음"
+                }
+            }
+            Sync-EdUi
+            Assert-Ed "입력 중 $target 이동: 입력칸이 붙어 있을 때 포커스를 넘겨 마지막 글자를 보존한다" (
+                -not $ed.CommitOnBlur -and (Get-EdText $ed) -ceq $expected -and (Get-EdBox $ed).IsKeyboardFocused)
+        }
+    }
+
     # ---- 긴 글: 나눠 그리기 ----
     Invoke-EdCase '긴 글' {
         $ed = New-EdEditor

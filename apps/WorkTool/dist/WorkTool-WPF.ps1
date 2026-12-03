@@ -21841,7 +21841,7 @@ function New-WtMemoEditor {
         Island = $null; Caret = @{ Line = 0; Col = 0 }; Drag = $null
         Undo = [System.Collections.Generic.List[object]]::new(); Redo = [System.Collections.Generic.List[object]]::new()
         LastEdit = [datetime]::MinValue; IslandPrev = ''; ReadText = $null
-        Composing = $false; SplitWanted = $null; SplitQueued = $false
+        Composing = $false; ImePending = $null; LeavePending = $null; SplitWanted = $null; SplitQueued = $false
     }
     $ed.Lines.Add('')
     # 편집기 = 위 찾기 막대(숨김) + 본문(원문 칸 · 실시간 보기 · 읽기 보기 중 하나만 보임)
@@ -21940,7 +21940,7 @@ function New-WtMemoEditor {
 
     $root.Add_LostKeyboardFocus({
             param($s, $e)
-            Invoke-WtMemoEditorLeave $s.Tag $e.NewFocus
+            Request-WtMemoEditorLeave $s.Tag $e.NewFocus
         })
     # 글을 고치는 칸(원문 · 섬)에서는 Ctrl+B가 굵게다. 읽기 모드 등 나머지 자리에서는 셸의 메뉴 접기 그대로
     Register-WtKeyOwner $box 'Ctrl+B'
@@ -21951,16 +21951,40 @@ function New-WtMemoEditor {
     $ed
 }
 
-# 메뉴는 별도 팝업에 있어도 같은 편집기의 일부다. 섬 재배치 중의 일시적인 포커스 공백도 이탈이 아니다.
-function Invoke-WtMemoEditorLeave($Ed, $NewFocus) {
-    if ($Ed.Busy -or $Ed.Root.IsKeyboardFocusWithin) { return }
-    if (-not $NewFocus -and $Ed.Island -and [object]::ReferenceEquals($Ed.FocusPending, $Ed.Island)) { return }
-    $owner = $NewFocus
+# 메뉴는 별도 팝업에 있어도 같은 편집기의 일부다.
+function Test-WtMemoEditorHasFocus($Ed, $Focus) {
+    if ($Ed.Root.IsKeyboardFocusWithin) { return $true }
+    $owner = $Focus
     while ($owner -and $owner -isnot [System.Windows.Controls.ContextMenu]) { $owner = [System.Windows.LogicalTreeHelper]::GetParent($owner) }
-    if ($owner -and [object]::ReferenceEquals($owner.Tag, $Ed)) { return }
-    if ($Ed.IslandBox.ContextMenu.IsOpen -or $Ed.Live.ContextMenu.IsOpen -or $Ed.Source.ContextMenu.IsOpen) { return }
-    if ($Ed.Island) { Close-WtMemoIsland $Ed }
-    if ($Ed.OnLeave) { & $Ed.OnLeave $Ed }
+    if ($owner -and [object]::ReferenceEquals($owner.Tag, $Ed)) { return $true }
+    $Ed.IslandBox.ContextMenu.IsOpen -or $Ed.Live.ContextMenu.IsOpen -or $Ed.Source.ContextMenu.IsOpen
+}
+
+# 입력기가 포커스를 넘기는 도중에는 입력칸을 문서에서 떼지 않는다. 메뉴를 닫을 때도
+# WPF가 포커스를 복원한 뒤에 판정한다. 그 사이 글을 불러오거나 섬을 바꾸면 옛 요청은 끝난다.
+function Request-WtMemoEditorLeave($Ed, $NewFocus, [switch]$MenuClosed) {
+    if ($Ed.Busy) { return }
+    if (-not $MenuClosed) {
+        if (Test-WtMemoEditorHasFocus $Ed $NewFocus) { return }
+        # 재배치 중 잠시 비는 포커스는 Loaded에서 복원한다. 지정된 다른 대상에는 양보한다.
+        if ($NewFocus) { $Ed.FocusPending = $null }
+    }
+    if ($Ed.LeavePending -and [object]::ReferenceEquals($Ed.LeavePending.Island, $Ed.Island)) { return }
+    $request = @{ Editor = $Ed; Island = $Ed.Island }
+    $Ed.LeavePending = $request
+    [void]$Ed.Root.Dispatcher.BeginInvoke([System.Action[object]] {
+        param($leave)
+        $ed = $leave.Editor
+        if (-not [object]::ReferenceEquals($ed.LeavePending, $leave)) { return }
+        $ed.LeavePending = $null
+        if (-not [object]::ReferenceEquals($ed.Island, $leave.Island)) { return }
+        if ($ed.Busy -or (Test-WtMemoEditorHasFocus $ed ([System.Windows.Input.Keyboard]::FocusedElement))) {
+            if ($ed.SplitWanted) { Request-WtMemoIslandSplit $ed }
+            return
+        }
+        if ($ed.Island) { Close-WtMemoIsland $ed }
+        if ($ed.OnLeave) { & $ed.OnLeave $ed }
+    }, [System.Windows.Threading.DispatcherPriority]::Background, [object[]]@($request))
 }
 
 # 원문 칸 · 섬 공통: 편집 단축키 · 글자 입력 · 붙여넣기 · 끌어 놓기 · [[ 자동 완성.
@@ -21974,18 +21998,24 @@ function Add-WtMemoBoxHandlers($Box, [switch]$Island) {
     $Box.Add_SelectionChanged({ param($s, $e) if ($s.Tag.Suggest -and $s.Tag.Suggest.Popup.IsOpen) { Update-WtMemoSuggest $s } })
     $Box.Add_LostKeyboardFocus({ param($s, $e) Hide-WtMemoSuggest $s.Tag })
     $Box.Add_PreviewTextInput({ param($s, $e) Invoke-WtMemoBoxText $s $e })
-    # 시작 이벤트는 보통 글자에도 온다. 이 표시는 섬 나누기를 미루는 데만 쓴다.
+    # 시작 이벤트는 보통 글자에도 온다. 조합 표시는 섬 나누기와 입력기가 받은 키의 뒤처리만 미룬다.
     [System.Windows.Input.TextCompositionManager]::AddPreviewTextInputStartHandler($Box, [System.Windows.Input.TextCompositionEventHandler] {
         param($s, $e) $s.Tag.Composing = $true; $s.Tag.BacktickPair = $null
     })
     $Box.AddHandler([System.Windows.Input.TextCompositionManager]::PreviewTextInputEvent, [System.Windows.Input.TextCompositionEventHandler] {
         param($s, $e)
         $s.Tag.Composing = $false
-        if ($s.Tag.SplitWanted) { Request-WtMemoIslandSplit $s.Tag }
+        if ($s.Tag.ImePending) { Request-WtMemoImeCompletion $s.Tag.ImePending }
+        elseif ($s.Tag.SplitWanted) { Request-WtMemoIslandSplit $s.Tag }
     }, $true)
     $Box.Add_TextChanged({ param($s, $e) $s.Tag.BacktickPair = $null })
     $Box.Add_SelectionChanged({ param($s, $e) $s.Tag.BacktickPair = $null })
-    $Box.Add_LostKeyboardFocus({ param($s, $e) $s.Tag.Composing = $false; $s.Tag.BacktickPair = $null })
+    $Box.Add_LostKeyboardFocus({
+        param($s, $e)
+        $ed = $s.Tag
+        $ed.Composing = $false; $ed.ImePending = $null; $ed.BacktickPair = $null
+        if ($ed.SplitWanted) { Request-WtMemoIslandSplit $ed }
+    })
     [System.Windows.DataObject]::AddPastingHandler($Box, [System.Windows.DataObjectPastingEventHandler] { param($s, $e) Invoke-WtMemoBoxPaste $s $e })
     $Box.AllowDrop = $true
     $Box.Add_PreviewDragOver({ param($s, $e) Invoke-WtMemoBoxDragOver $s $e })
@@ -22024,9 +22054,7 @@ function Add-WtMemoContextMenu($Target, $Ed) {
     $Target.Add_ContextMenuOpening({ param($s, $e) Update-WtMemoContextMenu $s.ContextMenu })
     $menu.Add_Closed({
             param($s, $e)
-            # 메뉴가 기본 포커스 복원을 끝낸 뒤 실제로 편집기 밖으로 나간 경우만 저장한다.
-            [void]$s.Dispatcher.BeginInvoke([System.Action[object]] { param($ed) Invoke-WtMemoEditorLeave $ed ([System.Windows.Input.Keyboard]::FocusedElement) },
-                [System.Windows.Threading.DispatcherPriority]::Background, [object[]]@($s.Tag))
+            Request-WtMemoEditorLeave $s.Tag $null -MenuClosed
         })
 }
 
@@ -22187,6 +22215,8 @@ function Set-WtMemoEditorText($Ed, [AllowEmptyString()][string]$Text) {
     $Ed.Loading = $true
     $Ed.Busy++
     try {
+        $Ed.LeavePending = $null; $Ed.ImePending = $null; $Ed.Composing = $false
+        if ($Ed.IslandBox.IsKeyboardFocused) { [void]$Ed.Live.Focus() }
         $Ed.Find.LastMatch = $null; $Ed.Find.NextFrom = $null; $Ed.Find.ReadIndex = -1
         Hide-WtMemoSuggest $Ed
         $Ed.NewLine = if ($Text.Contains("`r`n")) { "`r`n" } elseif ($Text.Contains("`n") -or $Text.Contains("`r")) { "`n" } else { "`r`n" }
@@ -22237,11 +22267,12 @@ function Get-WtMemoEditorText($Ed) {
 
 function Set-WtMemoEditorMode($Ed, [ValidateSet('live', 'source', 'read')][string]$Mode, [switch]$NoFocus) {
     if ($Ed.Mode -eq $Mode) { return }
-    $text = Get-WtMemoEditorText $Ed
     $hadFocus = $Ed.Root.IsKeyboardFocusWithin
     $Ed.Busy++
     try {
+        $Ed.LeavePending = $null; $Ed.ImePending = $null; $Ed.Composing = $false
         if ($Ed.Island) { Close-WtMemoIsland $Ed -NoRender }
+        $text = Get-WtMemoEditorText $Ed
         # 실시간을 떠날 때의 글. 원문 · 읽기에서 고치고 돌아오면 이 글을 실행 취소 기록에 넣는다(그 고친 것만 되돌리게)
         $norm = $text.Replace("`r`n", "`n").Replace("`r", "`n")
         if ($Ed.Mode -eq 'live') { $Ed.LeftLiveText = $norm }
@@ -22635,6 +22666,7 @@ function Get-WtMemoUnitRange($Ed, [int]$From, [int]$To) {
 
 function Open-WtMemoIsland($Ed, [int]$Start, [int]$End, [int]$Line, [int]$Col, [int]$ToLine = -1, [int]$ToCol = -1, [switch]$NoFocus) {
     if ($Ed.Island) { Close-WtMemoIsland $Ed }
+    $Ed.LeavePending = $null
     $Ed.Busy++
     try {
         $doc = $Ed.Live.Document
@@ -22746,9 +22778,12 @@ function Close-WtMemoIsland($Ed, [switch]$NoRender) {
     $isl = $Ed.Island
     if (-not $isl) { return }
     $box = $Ed.IslandBox
-    $Ed.Caret = Get-WtMemoIslandCaret $Ed
     $Ed.Busy++
     try {
+        # 블록 이동 · 모드 전환에서도 입력기가 연결된 입력칸에서 포커스를 먼저 넘긴다.
+        if ($box.IsKeyboardFocused) { [void]$Ed.Live.Focus() }
+        $Ed.ImePending = $null; $Ed.LeavePending = $null; $Ed.SplitWanted = $null
+        $Ed.Caret = Get-WtMemoIslandCaret $Ed
         $text = $box.Text
         $doc = $Ed.Live.Document
         $Ed.Island = $null
@@ -22791,7 +22826,7 @@ $script:splitPending = [System.Collections.Generic.List[object]]::new()
 function Request-WtMemoIslandSplit($Ed) {
     if (-not $Ed.Island) { return }
     $Ed.SplitWanted = $Ed.Island
-    if ($Ed.Composing -or $script:imePending -or $Ed.SplitQueued) { return }
+    if ($Ed.Composing -or $Ed.ImePending -or $Ed.LeavePending -or $Ed.SplitQueued) { return }
     $Ed.SplitQueued = $true
     $script:splitPending.Add($Ed)
     if ($script:splitPending.Count -eq 1) {
@@ -22815,7 +22850,7 @@ function Complete-WtMemoIslandSplits {
 function Split-WtMemoIsland($Ed) {
     $isl = $Ed.Island
     if (-not $isl -or -not [object]::ReferenceEquals($Ed.SplitWanted, $isl) -or $Ed.Mode -ne 'live') { $Ed.SplitWanted = $null; return }
-    if ($Ed.Composing -or $script:imePending) { return }   # 남겨 둔다. 확정 · 뒤처리 끝에 다시 부른다
+    if ($Ed.Composing -or $Ed.ImePending -or $Ed.LeavePending) { return }   # 확정 · 뒤처리 · 포커스 판정 뒤에 나눈다
     $Ed.SplitWanted = $null
     if ($Ed.Busy -or $Ed.Drag) { return }
     $box = $Ed.IslandBox
@@ -22847,8 +22882,8 @@ function Split-WtMemoIsland($Ed) {
     try {
         if ((Test-WtMemoWideChange $Ed $isl $lines) -or $isl.Last -ge $Ed.Rendered) {
             Close-WtMemoIsland $Ed
-            if ($hasSel) { Open-WtMemoIsland $Ed $from $to $a.Line $a.Col $z.Line $z.Col }
-            else { Open-WtMemoIsland $Ed $from $to $a.Line $a.Col }
+            if ($hasSel) { Open-WtMemoIsland $Ed $from $to $a.Line $a.Col $z.Line $z.Col -NoFocus:(-not $hadFocus) }
+            else { Open-WtMemoIsland $Ed $from $to $a.Line $a.Col -NoFocus:(-not $hadFocus) }
             return
         }
         # 섬 글을 줄 목록에 넣고 둘레를 다시 나눈다. [from, to)에 걸친 단위는 섬이 계속 덮는다(그 Section은 만들어 두기만)
@@ -23100,7 +23135,8 @@ function Update-WtMemoRegion($Ed, $Isl, [int]$NewCount, $After, $Hole = $null) {
 function Complete-WtMemoIslandFocus($Ed) {
     if ($Ed.Island -and [object]::ReferenceEquals($Ed.FocusPending, $Ed.Island)) {
         $Ed.FocusPending = $null
-        if (-not $Ed.Find.Bar.IsKeyboardFocusWithin) { [void]$Ed.IslandBox.Focus() }
+        $window = [System.Windows.Window]::GetWindow($Ed.Root)
+        if ((-not $window -or $window.IsActive) -and -not $Ed.Find.Bar.IsKeyboardFocusWithin) { [void]$Ed.IslandBox.Focus() }
     }
 }
 
@@ -23673,12 +23709,19 @@ function Restore-WtMemoSnapshot($Ed, $From, $To) {
         $snap = $null
     }
     if (-not $snap) { return }
-    $To.Add($current)
     $Ed.Busy++
     try {
-        $Ed.Island = $null
         $Ed.Loading = $true
-        try { Set-WtMemoLines $Ed $snap.Text } finally { $Ed.Loading = $false }
+        try {
+            if ($Ed.Island) {
+                $before = $Ed.IslandBox.Text
+                Close-WtMemoIsland $Ed -NoRender
+                # 포커스를 넘기며 마지막 글자가 확정됐으면 다시 실행할 원문에도 넣는다.
+                if ($before -cne $Ed.IslandBox.Text) { $current = Get-WtMemoSnapshot $Ed }
+            }
+            $To.Add($current)
+            Set-WtMemoLines $Ed $snap.Text
+        } finally { $Ed.Loading = $false }
         Update-WtMemoLive $Ed
     } finally { $Ed.Busy-- }
     $Ed.LastEdit = [datetime]::MinValue
@@ -23727,18 +23770,26 @@ function Test-WtMemoEmptyItem($State, [switch]$Top) {
 }
 
 # 한글 조합 중에 누른 키는 입력기가 먼저 처리한다. 확정이 끝난 뒤(Background)에 할 일을 남긴다
-$script:imePending = $null
 function Add-WtMemoImePending($Box, [string]$Kind, $Extra = $null) {
-    $script:imePending = @{ Box = $Box; Kind = $Kind; Text = $Box.Text; Caret = $Box.CaretIndex; Extra = $Extra }
-    [void]$Box.Dispatcher.BeginInvoke([System.Action] { Complete-WtMemoImePending }, [System.Windows.Threading.DispatcherPriority]::Background)
+    $ed = $Box.Tag
+    $ed.ImePending = @{ Box = $Box; Kind = $Kind; Text = $Box.Text; Caret = $Box.CaretIndex; Extra = $Extra; Queued = $false }
+    Request-WtMemoImeCompletion $ed.ImePending
 }
 
-function Complete-WtMemoImePending {
-    $p = $script:imePending
-    $script:imePending = $null
-    if (-not $p) { return }
+function Request-WtMemoImeCompletion($Request) {
+    if ($Request.Queued -or $Request.Box.Tag.Composing) { return }
+    $Request.Queued = $true
+    [void]$Request.Box.Dispatcher.BeginInvoke([System.Action[object]] { param($p) Complete-WtMemoImePending $p },
+        [System.Windows.Threading.DispatcherPriority]::Background, [object[]]@($Request))
+}
+
+function Complete-WtMemoImePending($p) {
     $box = $p.Box
     $ed = $box.Tag
+    if (-not [object]::ReferenceEquals($ed.ImePending, $p)) { return }
+    $p.Queued = $false
+    if ($ed.Composing) { return }
+    $ed.ImePending = $null
     try {
         switch ($p.Kind) {
             'enter' {
