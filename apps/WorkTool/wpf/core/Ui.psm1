@@ -2172,15 +2172,35 @@ $script:stylesXaml = @'
     <Setter Property="FontSize" Value="{DynamicResource F.Memo.H1}"/><Setter Property="FontWeight" Value="{DynamicResource F.Memo.H1.Weight}"/><Setter Property="LineHeight" Value="{DynamicResource F.Memo.H1.LineHeight}"/>
   </Style>
   <Style x:Key="MemoWindow.Meta" TargetType="TextBlock" BasedOn="{StaticResource T.CaptionMuted}"><Setter Property="Margin" Value="0,4,0,12"/></Style>
-  <!-- 빠른 적기 창(New-WtCaptureWindow, 디자인 7절 「빠른 적기 창」): 창 바탕 위 흰 카드(좌우 8, 모서리 8), 본문 글은 메모 본문 단계(F.Memo.Body),
-       글 안쪽 위 12 · 좌우 16. 아래 줄 48(위아래 8 · 단추 32): 상태 글은 본문 글과 같은 x 24, 단추 오른쪽 끝은 카드와 같은 8 -->
-  <Style x:Key="Capture.Body" TargetType="Border" BasedOn="{StaticResource Panel.Surface}"><Setter Property="Margin" Value="8,0,8,0"/></Style>
-  <Style x:Key="Capture.Bar" TargetType="DockPanel"><Setter Property="Margin" Value="24,8,8,8"/></Style>
+  <!-- 빠른 적기 창(New-WtCaptureWindow, 디자인 7절 「빠른 적기 창」): 창 바탕 위 흰 카드(좌우 · 아래 8, 모서리 8) 하나.
+       카드 안은 부르는 탭이 채운다: 탭 줄(메모 탭 줄 모양 Memo.TabBar · Memo.Tab) + 글 칸. 본문 글은 메모 본문 단계(F.Memo.Body), 글 안쪽 위 12 · 좌우 16.
+       탭 줄 오른쪽: 새 탭 단추(탭과 사이 4) … 상태 글(최소 폭 56, 오른쪽 맞춤) · 사이 4 · 아이콘 단추 28 -->
+  <Style x:Key="Capture.Body" TargetType="Border" BasedOn="{StaticResource Panel.Surface}"><Setter Property="Margin" Value="8,0,8,8"/></Style>
   <Style x:Key="Capture.Status" TargetType="TextBlock" BasedOn="{StaticResource T.Sub}">
-    <Setter Property="VerticalAlignment" Value="Center"/><Setter Property="TextWrapping" Value="NoWrap"/><Setter Property="TextTrimming" Value="CharacterEllipsis"/><Setter Property="Margin" Value="0,0,12,0"/>
+    <Setter Property="VerticalAlignment" Value="Center"/><Setter Property="TextWrapping" Value="NoWrap"/><Setter Property="TextTrimming" Value="CharacterEllipsis"/>
+    <Setter Property="TextAlignment" Value="Right"/><Setter Property="MinWidth" Value="56"/><Setter Property="MaxWidth" Value="160"/><Setter Property="Margin" Value="8,0,4,0"/>
   </Style>
   <Style x:Key="Capture.Status.Error" TargetType="TextBlock" BasedOn="{StaticResource Capture.Status}"><Setter Property="Foreground" Value="{DynamicResource B.Status.Error.Text}"/></Style>
-  <Style x:Key="Capture.Button" TargetType="Button" BasedOn="{StaticResource Btn}"><Setter Property="Margin" Value="8,0,0,0"/><Setter Property="ToolTipService.ShowOnDisabled" Value="True"/></Style>
+  <Style x:Key="Capture.Add" TargetType="Button" BasedOn="{StaticResource Btn.Icon}"><Setter Property="Margin" Value="4,0,0,0"/></Style>
+  <Style x:Key="Capture.Tool" TargetType="Button" BasedOn="{StaticResource Btn.Icon}"><Setter Property="ToolTipService.ShowOnDisabled" Value="True"/></Style>
+  <!-- 지운 뒤 10초 보이는 실행 취소 줄: 글 칸 아래, 글과 같은 왼쪽 16 -->
+  <Style x:Key="Capture.Undo" TargetType="DockPanel"><Setter Property="Margin" Value="16,4,16,8"/><Setter Property="HorizontalAlignment" Value="Left"/></Style>
+  <!-- 찾아 열기(Ctrl+O): 카드 위쪽에 겹쳐 뜨는 면. 창이 좁아도 좌우 24를 남기고, 넓어도 메모 빠른 이동과 같은 560까지 -->
+  <Style x:Key="Capture.QuickHost" TargetType="Grid">
+    <Setter Property="MaxWidth" Value="560"/>
+    <Setter Property="VerticalAlignment" Value="Top"/>
+    <Setter Property="Margin" Value="24,8,24,8"/>
+  </Style>
+  <DataTemplate x:Key="Capture.QuickItem">
+    <DockPanel>
+      <TextBlock DockPanel.Dock="Right" Text="{Binding Stamp}" Style="{DynamicResource T.CaptionMuted}" TextWrapping="NoWrap" VerticalAlignment="Center" Margin="12,0,0,0"/>
+      <TextBlock Text="{Binding Title}" Style="{DynamicResource T.Body}" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+    </DockPanel>
+  </DataTemplate>
+  <Style x:Key="Capture.QuickList" TargetType="ListBox" BasedOn="{StaticResource List}">
+    <Setter Property="ItemTemplate" Value="{StaticResource Capture.QuickItem}"/>
+    <Setter Property="Margin" Value="0,8,0,0"/>
+  </Style>
   <!-- 본문 칸: 문서처럼 이어 쓰는 면이라 포커스 네모 · 테두리가 없다(메모 원문 칸 · 섬과 같음). 줄이 넘치면 칸 안에서 세로로 스크롤한다 -->
   <Style x:Key="Capture.Box" TargetType="TextBox">
     <Setter Property="Background" Value="Transparent"/>
@@ -4566,19 +4586,19 @@ function New-WtUtilityWindow([string]$Title) { New-WtSideWindow $Title -Width 96
 Export-ModuleMember -Function New-WtUtilityWindow
 
 # ---- 빠른 적기 창 (단축키로 어디서든 띄우는 작은 창, 디자인 7절 「빠른 적기 창」) ------------------------------------
-# 32 제목 줄(표식 · 제목 · 닫기) + 흰 카드 본문 + 아래 줄 48(왼쪽 상태 글 · 오른쪽 단추). 처음 440 × 280(최소 360 × 200).
+# 32 제목 줄(표식 · 제목 · 닫기) + 흰 카드 하나(좌우 · 아래 8). 처음 560 × 320(최소 360 × 200), 크기는 부르는 쪽이 기억해 다시 준다.
 # 늘 맨 위에 있고 앱 창에 붙지 않는다(트레이로 숨었을 때도 뜬다). 작업 표시줄 단추가 있어서 Windows가 앞으로 못 가져오면 깜빡인다.
-# 모양은 여기서만 정하고, 본문 · 단추는 부르는 탭이 채운다. 보이기(Show) · 자리는 부르는 쪽이 한다(Get-WtCapturePlacement)
+# 모양은 여기서만 정하고, 카드 안(탭 줄 · 글 칸)은 부르는 탭이 채운다. 보이기(Show) · 자리는 부르는 쪽이 한다(Get-WtCapturePlacement)
 function Get-WtCaptureWindowXaml {
 @'
-<Window {NS} Width="440" Height="280" MinWidth="360" MinHeight="200" WindowStyle="None" ResizeMode="CanResize" ShowInTaskbar="True" Topmost="True"
+<Window {NS} Width="560" Height="320" MinWidth="360" MinHeight="200" WindowStyle="None" ResizeMode="CanResize" ShowInTaskbar="True" Topmost="True"
     ShowActivated="True" WindowStartupLocation="Manual" UseLayoutRounding="True" SnapsToDevicePixels="True" TextOptions.TextFormattingMode="Ideal"
     FontFamily="{DynamicResource Font.UI}" FontSize="{DynamicResource F.Body}" Foreground="{DynamicResource B.Text.Primary}" Background="{DynamicResource B.Bg.Canvas}">
   <WindowChrome.WindowChrome>
     <WindowChrome CaptionHeight="32" ResizeBorderThickness="6" GlassFrameThickness="0" CornerRadius="0" UseAeroCaptionButtons="False"/>
   </WindowChrome.WindowChrome>
   <Grid x:Name="Frame">
-    <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+    <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
     <DockPanel Height="{DynamicResource F.Chrome.Height}">
       <Button x:Name="CloseButton" DockPanel.Dock="Right" Style="{DynamicResource Btn.Close}" WindowChrome.IsHitTestVisibleInChrome="True" ToolTip="닫기 (Esc)" AutomationProperties.Name="닫기">
         <TextBlock Text="&#xE8BB;" Style="{DynamicResource T.Icon}" FontSize="10"/>
@@ -4589,17 +4609,13 @@ function Get-WtCaptureWindowXaml {
       </StackPanel>
     </DockPanel>
     <Border x:Name="Body" Grid.Row="1" Style="{DynamicResource Capture.Body}"/>
-    <DockPanel Grid.Row="2" Style="{DynamicResource Capture.Bar}">
-      <StackPanel x:Name="ToolRight" DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center"/>
-      <TextBlock x:Name="StatusText" Style="{DynamicResource Capture.Status}"/>
-    </DockPanel>
-    <Border x:Name="WindowBorder" Grid.RowSpan="3" BorderBrush="{DynamicResource B.Border.Default}" BorderThickness="1" IsHitTestVisible="False"/>
+    <Border x:Name="WindowBorder" Grid.RowSpan="2" BorderBrush="{DynamicResource B.Border.Default}" BorderThickness="1" IsHitTestVisible="False"/>
   </Grid>
 </Window>
 '@
 }
 
-# 결과: @{ Window; Frame(창 안 전체, 검사는 이것을 숨김 호스트에 옮겨 잰다); Title; Body(Border); Status(TextBlock); ToolRight; Close(Button) }
+# 결과: @{ Window; Frame(창 안 전체, 검사는 이것을 숨김 호스트에 옮겨 잰다); Title; Body(Border, 카드); Close(Button) }
 # 앱 창이 있으면 그 자원(테마 · 글자 크기)을 합쳐 바꾸면 같이 바뀌고, 아이콘도 같이 쓴다
 function New-WtCaptureWindow([string]$Title) {
     $xaml = Get-WtCaptureWindowXaml
@@ -4612,11 +4628,11 @@ function New-WtCaptureWindow([string]$Title) {
     $w.Title = $Title
     $named = Get-WtNamedElements $w $xaml
     $named.TitleText.Text = $Title
-    @{ Window = $w; Frame = $named.Frame; Title = $named.TitleText; Body = $named.Body; Status = $named.StatusText; ToolRight = $named.ToolRight; Close = $named.CloseButton }
+    @{ Window = $w; Frame = $named.Frame; Title = $named.TitleText; Body = $named.Body; Close = $named.CloseButton }
 }
 
 # 자리: 작업 영역 가로 가운데, 위에서 96(알람 창이 쌓이는 오른쪽 아래와 겹치지 않게). 작업 영역이 낮으면 위 16까지 올린다. 왼쪽 위 점
-function Get-WtCapturePlacement([System.Windows.Rect]$WorkArea, [double]$Width = 440, [double]$Height = 280) {
+function Get-WtCapturePlacement([System.Windows.Rect]$WorkArea, [double]$Width = 560, [double]$Height = 320) {
     $left = [Math]::Max($WorkArea.Left, [Math]::Round($WorkArea.Left + ($WorkArea.Width - $Width) / 2))
     $top = [Math]::Max($WorkArea.Top + 16, [Math]::Min($WorkArea.Top + 96, $WorkArea.Bottom - 16 - $Height))
     [System.Windows.Point]::new($left, $top)
