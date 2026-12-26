@@ -1,7 +1,7 @@
-# 작업계획서의 오른쪽 카드: 확인(내기 전에 찾은 잘못 · 빠진 것 · 만든 파일)과 단계(목차)를 오간다.
-# 그리기만 한다. 누른 것은 On으로 알리고, 계획서를 고치는 일은 Workplan.psm1이 한다.
-#   New-WtPlanSide -On @{ Issue { param($Issue) } · Allow { param($Issues) } · Convert { param($Check) } · Go { param($Id) } · Act { param($What, $Arg) } }
-#   Update-WtPlanChecks · Update-WtPlanOutline · Set-WtPlanOutlineCurrent
+# 작업계획서의 오른쪽 카드: 확인(내기 전에 찾은 잘못과 빠진 것, 만든 파일)과 단계(목차)를 오간다.
+# 그리기만 한다. 누른 것은 On으로 알리고, 그 자리로 가는 것과 계획서를 고치는 일은 Workplan.psm1이 한다.
+#   New-WtPlanSide -On @{ Issue { param($Issue) }, Date { }, Allow { param($Issues) }, Convert { param($Check) }, Go { param($Id) }, Act { param($What, $Arg) }, File { param($What, $Path) } }
+#   Update-WtPlanChecks, Update-WtPlanOutline, Set-WtPlanOutlineCurrent
 
 $ErrorActionPreference = 'Stop'
 
@@ -22,7 +22,7 @@ function New-WtPlanSide([hashtable]$On) {
     foreach ($x in $scroll, $outline) { [void]$body.Children.Add($x) }
     $root = New-WtSidePanel -Content $body -Side Right -Key 'workplan.sideCollapsed' -Title '확인' -Width 288
 
-    # 머리의 제목 자리에 확인 n · 단계 n을 오가는 단추를 둔다
+    # 머리의 제목 자리에 확인 n과 단계 n을 오가는 단추를 둔다
     $head = $root.FindName('Header')
     $root.FindName('Title').Visibility = 'Collapsed'
     $tabs = [Windows.Controls.Border]::new(); Set-WtStyle $tabs 'Plan.SideTabs'
@@ -79,7 +79,7 @@ function Set-WtPlanSideTab([string]$Name) {
     $script:side.Outline.Visibility = if ($Name -eq 'checks') { 'Collapsed' } else { 'Visible' }
 }
 
-# 창이 좁아 문서 위에 겹쳐 열려 있으면 접는다(누른 자리를 가리지 않게). 접힘 설정은 그대로 둔다
+# 창이 좁아 본문 위에 겹쳐 열려 있으면 접는다(누른 자리를 가리지 않게). 접힘 설정은 그대로 둔다
 function Hide-WtPlanSideOverlay {
     $root = $script:side.Root
     $expanded = $root.FindName('Expanded')
@@ -90,18 +90,24 @@ function Hide-WtPlanSideOverlay {
 }
 
 # ---- 확인
-# 오늘과의 간격: 오늘 · 5일 뒤 · 86일 지남
+# 오늘과의 간격: 오늘, 5일 뒤, 86일 지남
 function Format-WtPlanGap([datetime]$Date, [datetime]$Today) {
     $days = ($Date.Date - $Today.Date).Days
     if ($days -eq 0) { '오늘' } elseif ($days -gt 0) { "${days}일 뒤" } else { "$(-$days)일 지남" }
 }
 
-# 확인 줄에 보일 글: 표지의 빈칸은 칸 이름, 나머지는 걸린 글이 든 줄(길면 걸린 글의 앞부터)
+# 확인 줄 앞에 둘 자리 이름
+function Get-WtPlanIssuePlace($Issue) {
+    if ($Issue.Step) { return "$($script:side.Numbers[$Issue.Step])단계" }
+    switch ([string]$Issue.Scope) { 'impacts' { return '영향' } 'tests' { return '테스트' } { $_ -in 'extra', 'custom' } { return '확장' } }
+    if ($Issue.Tab -ceq 'impact') { '원복' } else { '기본' }
+}
+# 확인 줄에 보일 글: 빈칸은 칸 이름, 나머지는 걸린 글이 든 줄(길면 걸린 글의 앞부터)
 function Get-WtPlanIssueText($Issue) {
     $side = $script:side
-    if (-not $Issue.Step -and $Issue.Check -ceq '빈칸') { return Get-WtPlanFieldLabel $Issue.Field }
+    if ($Issue.Check -ceq '빈칸' -and (-not $Issue.Length -or (-not $Issue.Step -and ([string]$Issue.Text).Trim() -ceq $Issue.Match))) { return Get-WtPlanFieldLabel $Issue.Field }
     $raw = [string]$Issue.Text
-    $plain = (-not $Issue.Step -and $Issue.Field -ceq 'title') -or $Issue.Field -ceq 'who'
+    $plain = $Issue.Scope -ceq 'plan' -or $Issue.Field -ceq 'who'
     $show = { param($text) if ($plain) { $text } else { @(Split-WtWorkplanText $text $side.Plan $side.Numbers | ForEach-Object Text) -join '' } }
     $whole = & $show $raw
     if ($whole.Length -le 18 -or $null -eq $Issue.Start -or $Issue.Check -ceq '요일') { return $whole }
@@ -114,7 +120,8 @@ function Get-WtPlanIssueText($Issue) {
     & $show $tail
 }
 
-function Add-WtPlanCheckHead([string]$Level, [string]$Title, [string]$Count, [string]$Tip) {
+# -OnClick: 누르면 그 자리로 가는 머리(작업 일시)
+function Add-WtPlanCheckHead([string]$Level, [string]$Title, [string]$Count, [string]$Tip, [scriptblock]$OnClick) {
     $head = [Windows.Controls.DockPanel]::new(); Set-WtStyle $head 'Plan.CheckHead'
     $icon = New-WtIcon $(switch ($Level) { 'error' { 0xEB90 } 'warning' { 0xE814 } default { 0xEC61 } })
     Set-WtStyle $icon $(if ($Level -in 'error', 'warning') { "Plan.CheckIcon.$Level" } else { 'Plan.CheckIcon' })
@@ -123,7 +130,12 @@ function Add-WtPlanCheckHead([string]$Level, [string]$Title, [string]$Count, [st
     [Windows.Controls.DockPanel]::SetDock($icon, 'Left'); [Windows.Controls.DockPanel]::SetDock($number, 'Right')
     foreach ($x in $icon, $number, (New-WtText $Title 'Plan.CheckTitle')) { [void]$head.Children.Add($x) }
     if ($Tip) { $head.ToolTip = $Tip }
-    [void]$script:side.Checks.Children.Add($head)
+    if (-not $OnClick) { [void]$script:side.Checks.Children.Add($head); return }
+    $button = [Windows.Controls.Button]::new(); Set-WtStyle $button 'Plan.CheckHeadButton'
+    $button.Content = $head
+    [Windows.Automation.AutomationProperties]::SetName($button, "$Title $Count")
+    $button.Add_Click($OnClick)
+    [void]$script:side.Checks.Children.Add($button)
 }
 function Add-WtPlanCheckLine { $line = [Windows.Controls.Border]::new(); Set-WtStyle $line 'Plan.CheckLine'; [void]$script:side.Checks.Children.Add($line) }
 
@@ -134,7 +146,7 @@ function Add-WtPlanCheckRow($Issue, [string]$Place, [string]$Text, [bool]$Allow)
     $row.FindName('Text').Text = $Text
     $button.ToolTip = $Text
     [Windows.Automation.AutomationProperties]::SetName($button, "$Place $Text")
-    # 단추 · 메뉴는 확인 결과가 아니라 줄을 든다. 결과는 다시 볼 때마다 새것이라(든 글이 바뀜) 누를 때 줄의 지금 것을 쓴다
+    # 단추와 메뉴는 확인 결과가 아니라 줄을 든다. 결과는 다시 볼 때마다 새것이라(든 글이 바뀜) 누를 때 줄의 지금 것을 쓴다
     $entry = @{ Issue = $Issue; Index = -1; Button = $button; Allow = $(if ($Allow) { $allowButton }) }
     $button.Tag = $entry
     $button.Add_Click({ param($s, $e) Invoke-WtPlanSideOn 'Issue' @(, $s.Tag.Issue) })
@@ -151,20 +163,20 @@ function Add-WtPlanCheckRow($Issue, [string]$Place, [string]$Text, [bool]$Allow)
 
 <#
 확인을 다시 그린다. 보일 것이 그대로면 손대지 않는다.
-맨 위는 늘 작업 일자 줄, 그다음 걸린 확인(차례대로), 끝에 깨끗한 단계 참조 · 날짜와 만든 파일
+맨 위는 늘 작업 일시 줄, 그다음 걸린 확인(차례대로), 끝에 깨끗한 단계 참조와 날짜, 만든 파일
 #>
 function Update-WtPlanChecks($Plan, [object[]]$Issues, $Counts, [datetime]$Today, [bool]$ReadOnly) {
     $side = $script:side
     $side.Plan = $Plan; $side.ReadOnly = $ReadOnly
     $side.Numbers = if ($Plan) { Get-WtWorkplanNumbers $Plan }
     $side.Counts['checks'].Text = if ($Plan) { [string]$Issues.Count } else { '' }
-    $list = @(foreach ($issue in $Issues) { @{ Issue = $issue; Place = $(if ($issue.Step) { "$($side.Numbers[$issue.Step])단계" } else { '기본' }); Text = $(if ($null -eq $issue.Start) { [string]$issue.Text } else { Get-WtPlanIssueText $issue }) } })
-    # 바꿀 수 있는 것이 하나라도 있는 확인만 한꺼번에 바꾸는 단추를 둔다(그 번호의 단계가 없음 · 자리표를 쓰지 않는 칸이면 없음)
+    $list = @(foreach ($issue in $Issues) { @{ Issue = $issue; Place = (Get-WtPlanIssuePlace $issue); Text = $(if ($null -eq $issue.Start) { [string]$issue.Text } else { Get-WtPlanIssueText $issue }) } })
+    # 바꿀 수 있는 것이 하나라도 있는 확인만 한꺼번에 바꾸는 단추를 둔다(그 번호의 단계가 없음, 자리표를 쓰지 않는 칸이면 없음)
     $convert = @{}
     if ($Plan -and -not $ReadOnly) { foreach ($check in (Get-WtWorkplanChecks)) { if ($check.Convert) { $convert[$check.Name] = Test-WtWorkplanConvert $Plan @($Issues | Where-Object Check -CEQ $check.Name) } } }
     $sign = if ($Plan) {
-        "$(@($convert.Keys | Sort-Object | ForEach-Object { "$_$($convert[$_])" }) -join ',')|$($Plan.date)|$($Today.Ticks)|$ReadOnly|$($Counts.Dates),$($Counts.Refs),$($Counts.Sites)|$(@($Plan.builds | ForEach-Object { "$($_.n)@$($_.at)" }) -join ';')|$(@($side.More) -join ',')|" +
-        (@($list | ForEach-Object { "$($_.Issue.Check)/$($_.Issue.Level)/$($_.Issue.Step)/$($_.Issue.Field)/$($_.Issue.Line)/$($_.Issue.Start)/$($_.Issue.Length)/$($_.Place)/$($_.Text)" }) -join "`n")
+        "$(@($convert.Keys | Sort-Object | ForEach-Object { "$_$($convert[$_])" }) -join ',')|$($Plan.schedule.startDate)|$($Plan.schedule.endDate)|$($Today.Ticks)|$ReadOnly|$($Counts.Dates),$($Counts.Refs),$($Counts.Sites)|$(@($Plan.builds | ForEach-Object { "$($_.formatId)$($_.n)@$($_.at)" }) -join ';')|$(@($side.More) -join ',')|" +
+        (@($list | ForEach-Object { "$($_.Issue.Check)/$($_.Issue.Level)/$($_.Issue.Key)/$($_.Issue.Line)/$($_.Issue.Start)/$($_.Issue.Length)/$($_.Place)/$($_.Text)" }) -join "`n")
     } else { '' }
     if ($side.Sign -ceq $sign) {
         # 같은 줄이어도 결과 객체는 새것이다(저장한 글 전체가 든다): 누를 때 쓸 것만 바꾼다
@@ -178,15 +190,19 @@ function Update-WtPlanChecks($Plan, [object[]]$Issues, $Counts, [datetime]$Today
     $side.Checks.Children.Clear(); $side.Rows.Clear(); $side.Builds.Clear()
     if (-not $Plan) { return }
 
-    $date = ConvertFrom-WtDateText $Plan.date
-    $dateIssues = @($list | Where-Object { $_.Issue.Check -ceq '작업 일자' })
+    $info = Get-WtWorkplanScheduleInfo $Plan $Today
+    $dateIssues = @($list | Where-Object { $_.Issue.Check -ceq '작업 일시' })
     $level = if (@($dateIssues | Where-Object { $_.Issue.Level -ceq 'error' }).Count) { 'error' } elseif ($dateIssues.Count) { 'warning' } else { '' }
-    if ($null -eq $date) { Add-WtPlanCheckHead $level '작업 일자 없음' '' '' }
-    else { Add-WtPlanCheckHead $level (Format-WtDate $date -Kind text) (Format-WtPlanGap $date $Today) (Format-WtDate $date 'yyyy-MM-dd (ddd)') }   # 툴팁은 문서의 작업 일자 칸과 같은 글
-    foreach ($one in $dateIssues) { if ($one.Issue.Text -like '*쉬는 날*') { Add-WtPlanIndexedRow $list $one $false } }
+    if ($null -eq $info.StartDate) { Add-WtPlanCheckHead $level '작업 일시 없음' '' '' { Invoke-WtPlanSideOn 'Date' } }
+    else {
+        $gap = switch ($info.State) { 'active' { '진행 중' } 'past' { Format-WtPlanGap $info.EffectiveEndDate $Today } default { Format-WtPlanGap $info.StartDate $Today } }
+        Add-WtPlanCheckHead $level (Format-WtDate $info.StartDate -Kind text -End $info.EffectiveEndDate) $gap (Format-WtDate $info.StartDate 'yyyy-MM-dd (ddd)') { Invoke-WtPlanSideOn 'Date' }
+    }
+    # 머리가 이미 말한 「작업 일시 없음」은 줄로 되풀이하지 않는다
+    foreach ($one in $dateIssues) { if ($null -ne $info.StartDate -or $one.Issue.Field -cne 'startDate') { Add-WtPlanIndexedRow $list $one $false } }
 
     foreach ($check in (Get-WtWorkplanChecks)) {
-        if ($check.Name -ceq '작업 일자') { continue }
+        if ($check.Name -ceq '작업 일시') { continue }
         $found = @($list | Where-Object { $_.Issue.Check -ceq $check.Name })
         $sites = $check.Name -ceq '빈칸' -and $Counts.Sites
         if (-not $found.Count -and -not $sites) { continue }
@@ -201,7 +217,7 @@ function Update-WtPlanChecks($Plan, [object[]]$Issues, $Counts, [datetime]$Today
                 [void]$side.Checks.Children.Add($more)
             }
             if ($convert[$check.Name]) {
-                $all = New-WtButton $(if ($check.Convert -ceq 'date') { '모두 작업 일자로' } else { '모두 잇기' }); Set-WtStyle $all 'Plan.CheckAll'; $all.Tag = $check.Name
+                $all = New-WtButton $(if ($check.Convert -ceq 'date') { '모두 작업일로' } else { '모두 잇기' }); Set-WtStyle $all 'Plan.CheckAll'; $all.Tag = $check.Name
                 $all.Add_Click({ param($s, $e) Invoke-WtPlanSideOn 'Convert' ([string]$s.Tag) })
                 [void]$side.Checks.Children.Add($all)
             }
@@ -212,34 +228,40 @@ function Update-WtPlanChecks($Plan, [object[]]$Issues, $Counts, [datetime]$Today
     $clean = @(if ('단계 참조' -cnotin $broken) { , @('단계 참조', [string]$Counts.Refs) }
         if (-not @($broken | Where-Object { $_ -cin '요일', '글로 적은 작업 일자', '지난 계획서 날짜', '다른 날짜' }).Count) { , @('날짜', [string]$Counts.Dates) })
     if ($clean.Count) { Add-WtPlanCheckLine; foreach ($pair in $clean) { Add-WtPlanCheckHead '' $pair[0] $pair[1] '' } }
-    if ($Plan.builds.Count) {
-        Add-WtPlanCheckLine
-        [void]$side.Checks.Children.Add((New-WtText '만든 파일' 'Plan.BuildTitle'))
-        foreach ($build in @($Plan.builds | Sort-Object { [long]$_.n } -Descending)) { Add-WtPlanBuildRow $build $Today }
-    }
+    # 만든 파일: 최근에 만든 것부터. 양식을 나중에 지웠어도 이름과 경로가 이력에 있어 그대로 보인다
+    Add-WtPlanCheckLine
+    [void]$side.Checks.Children.Add((New-WtText "만든 파일$(if ($Plan.builds.Count) { " $($Plan.builds.Count)" })" 'Plan.BuildTitle'))
+    if ($Plan.builds.Count) { foreach ($build in (Get-WtPlanBuildOrder $Plan)) { Add-WtPlanBuildRow $build $Today } }
+    else { [void]$side.Checks.Children.Add((New-WtText '만든 파일이 없습니다.' 'T.CaptionMuted')) }
     Test-WtPlanBuilds
-    # 누른 단추 · 줄이 없어졌으면 남은 줄, 없으면 확인 탭에 포커스를 둔다
+    # 누른 단추나 줄이 없어졌으면 남은 줄, 없으면 확인 탭에 포커스를 둔다
     if ($focusAt -ge 0 -and $side.Rows.Count) { [void]$side.Rows[[Math]::Min($focusAt, $side.Rows.Count - 1)].Button.Focus() }
     elseif ($inside) { [void]$side.Tabs['checks'].Focus() }
 }
-# 만든 파일 한 줄. 누르면 열고, 우클릭에 폴더에서 보기 · 경로 복사
+# 만든 파일을 최근 것부터. 같은 초에 만들었으면 나중에 적은 것이 먼저다
+function Get-WtPlanBuildOrder($Plan) { $builds = @($Plan.builds); foreach ($i in (0..($builds.Count - 1) | Sort-Object -Descending { (ConvertFrom-WtStamp $builds[$_].at).UtcTicks }, { $_ })) { $builds[$i] } }
+# 만든 파일 한 줄: 양식 이름과 판 번호, 만든 시각. 누르면 열고, 우클릭에 열기, 폴더에서 보기, 경로 복사
 function Add-WtPlanBuildRow($Build, [datetime]$Today) {
     $path = [string]$Build.path
     $at = (ConvertFrom-WtStamp $Build.at).LocalDateTime
     $when = if ($at.Date -eq $Today.Date) { "오늘 $($at.ToString('HH:mm'))" } else { Format-WtDate $at -Kind table -Time -Today $Today }
-    $name = New-WtText "v$($Build.n)" 'T.Body'; $time = New-WtText $when 'T.CaptionMuted'
+    $name = New-WtText ([string]$Build.formatName) 'T.Body'; $name.TextWrapping = 'NoWrap'; $name.TextTrimming = 'CharacterEllipsis'
+    $version = New-WtText "v$($Build.n)" 'Plan.CheckCount'; $time = New-WtText $when 'T.CaptionMuted'
+    $top = [Windows.Controls.DockPanel]::new(); [Windows.Controls.DockPanel]::SetDock($version, 'Right')
+    foreach ($x in $version, $name) { [void]$top.Children.Add($x) }
     $col = New-WtStack
-    foreach ($x in $name, $time) { [void]$col.Children.Add($x) }
+    foreach ($x in $top, $time) { [void]$col.Children.Add($x) }
     $row = [Windows.Controls.Button]::new(); Set-WtStyle $row 'Plan.BuildRow'
     $row.Content = $col; $row.Tag = $path
-    [Windows.Automation.AutomationProperties]::SetName($row, "$($name.Text) $($time.Text) 열기")
+    [Windows.Automation.AutomationProperties]::SetName($row, "$($name.Text) $($version.Text) $($time.Text) 열기")
     [Windows.Controls.ToolTipService]::SetShowOnDisabled($row, $true)
     $row.Add_Click({ param($s, $e) Invoke-WtPlanSideOn 'File' @('open', [string]$s.Tag) })
     $row.ContextMenu = New-WtHomePinContextMenu
+    [void]$row.ContextMenu.Items.Add((New-WtMenuItem '열기' { param($v) Invoke-WtPlanSideOn 'File' @('open', $v) } $path -Icon 0xE8A5))
     [void]$row.ContextMenu.Items.Add((New-WtMenuItem '폴더에서 보기' { param($v) Invoke-WtPlanSideOn 'File' @('reveal', $v) } $path -Icon 0xE838))
     [void]$row.ContextMenu.Items.Add((New-WtMenuItem '경로 복사' { param($v) Invoke-WtPlanSideOn 'File' @('copy', $v) } $path -Icon 0xE8C8))
     [void]$script:side.Checks.Children.Add($row)
-    $script:side.Builds.Add(@{ Path = $path; Row = $row; Texts = @(@($name, 'B.Text.Primary'), @($time, 'B.Text.Tertiary')) })
+    $script:side.Builds.Add(@{ Path = $path; Row = $row; Texts = @(@($name, 'B.Text.Primary'), @($version, 'B.Text.Tertiary'), @($time, 'B.Text.Tertiary')) })
 }
 # 파일이 있는지 화면 밖에서 본다. 만든 파일이 바뀌었을 때만, -Again이면 다시(탭에 들어올 때). 답이 없으면 누를 수 있게 둔다
 function Test-WtPlanBuilds([switch]$Again) {
@@ -287,7 +309,7 @@ function Update-WtPlanOutline($Plan, [string]$Current) {
         $name = [string]$step.title
         if ($name.Contains('{')) { $name = @(Split-WtWorkplanText $name $Plan $numbers | ForEach-Object Text) -join '' }
         $faint = -not $name.Trim().Length
-        if ($faint) { $name = '이름 없음' }
+        if ($faint) { $name = '제목 없음' }
         $items.Add([pscustomobject]@{ Id = $step.id; Number = [string]($i + 1); Title = $name; Name = "$($i + 1) $name"; IsHead = $false; Faint = $faint })
     }
     $side.Filling = $true
@@ -385,7 +407,7 @@ function Start-WtPlanOutlineDrag([string]$Id) {
     Start-WtPlanOutlineScroll
 }
 function Set-WtPlanOutlineCapture { $script:side.List.CaptureMouse() }
-# 목차의 위 · 아래 끝에 대고 있으면 천천히 스크롤한다
+# 목차의 위아래 끝에 대고 있으면 천천히 스크롤한다
 function Start-WtPlanOutlineScroll {
     $side = $script:side
     if (-not $side.Timer) {
@@ -406,4 +428,4 @@ function Step-WtPlanOutlineScroll([double]$Y) {
     Move-WtPlanOutlineDrag $Y
 }
 
-Export-ModuleMember -Function New-WtPlanSide, Test-WtPlanBuilds, Update-WtPlanChecks, Update-WtPlanOutline, Set-WtPlanOutlineCurrent, Set-WtPlanOutlineFocus, Set-WtPlanSideTab, Hide-WtPlanSideOverlay, Format-WtPlanGap
+Export-ModuleMember -Function New-WtPlanSide, Test-WtPlanBuilds, Update-WtPlanChecks, Update-WtPlanOutline, Set-WtPlanOutlineCurrent, Set-WtPlanOutlineFocus, Set-WtPlanSideTab, Hide-WtPlanSideOverlay, Format-WtPlanGap, Get-WtPlanBuildOrder

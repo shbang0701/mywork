@@ -1,9 +1,10 @@
-# 작업계획서의 찾아 바꾸기 막대: 지금 계획서의 모든 칸에서 찾고(작업 일자 빼고) 하나씩 · 모두 바꾼다.
-# 찾기 · 바꾸기 계산은 WorkplanData.psm1(저장한 글 기준, 자리표 안은 건드리지 않는다), 찾은 자리를 칠하고 보이는 것은 WorkplanDoc.psm1,
+# 작업계획서의 찾아 바꾸기 막대: 지금 계획서의 모든 칸(3개 탭, 표, 접힌 확장 항목)에서 찾고 하나씩, 모두 바꾼다.
+# 찾기와 바꾸기 계산은 WorkplanData.psm1(저장한 글 기준, 자리표 안은 건드리지 않는다), 찾은 자리를 칠하고 그 자리로 가는 것은 WorkplanForm.psm1(Show-WtPlanTarget),
 # 계획서를 바꾸는 것은 Workplan.psm1이 한다(On). 막대의 모양은 메모와 같은 것(Ui.psm1의 New-WtFindBar)을 쓴다.
-#   New-WtPlanFind -On @{ Plan { 지금 계획서 } · Blocked { 바꿀 수 없는 이유 } · Close { 열린 칸을 닫고 저장 } · Apply { param($Result, $Text) } }
-#   Open-WtPlanFind [-Replace] [-Text] [-Key] · Close-WtPlanFind · Move-WtPlanFind [-Back] · Request-WtPlanFind · Invoke-WtPlanFindKey
-# 칸은 열지 않고 보기만 한다. 열린 칸이 있으면 먼저 닫아 저장한다(찾은 자리는 저장한 글의 자리다).
+#   New-WtPlanFind -On @{ Plan { 지금 계획서 }, Blocked { 바꿀 수 없는 이유 }, Close { 열린 칸을 닫고 저장 }, Apply { param($Result, $Text) }, Toggle { param($Open) } }
+#   Open-WtPlanFind [-Replace] [-Text] [-Key], Close-WtPlanFind, Move-WtPlanFind [-Back], Request-WtPlanFind, Invoke-WtPlanFindKey
+# 찾는 동안 칸은 열지 않고 보기만 한다. 열린 칸이 있으면 먼저 닫아 저장한다(찾은 자리는 저장한 글의 자리다).
+# 계획서가 바뀌면 찾은 자리는 옛것이다: 다시 찾고, 바꾸기 직전에도 지금 계획서로 찾은 것인지 본다.
 
 $ErrorActionPreference = 'Stop'
 
@@ -21,7 +22,7 @@ function New-WtPlanFind([hashtable]$On) {
     foreach ($pair in @($find.Query, '찾을 글'), @($find.Replace, '바꿀 글')) { [System.Windows.Automation.AutomationProperties]::SetName($pair[0], $pair[1]) }
     [System.Windows.Automation.AutomationProperties]::SetLiveSetting($find.Count, 'Polite')
     $find.On = $On
-    $find.Hits = @(); $find.At = -1        # 찾은 자리 · 지금 자리(-1이면 없음)
+    $find.Hits = @(); $find.At = -1        # 찾은 자리와 지금 자리(-1이면 없음)
     $find.Anchor = $null                   # 여기부터 찾는다: @{ Key; Line; Start }
     $find.Seen = $null                     # 마지막으로 찾은 계획서(바뀌었는지 가려낸다)
     $find.Asked = $false
@@ -68,6 +69,7 @@ function Open-WtPlanFind([switch]$Replace, [string]$Text = '', [string]$Key = ''
     Invoke-WtPlanFindOn 'Close'
     $opened = -not (Test-WtPlanFindOpen)
     $find.Bar.Visibility = 'Visible'
+    if ($opened) { Invoke-WtPlanFindOn 'Toggle' $true }
     $find.ReplaceRow.Visibility = if ($Replace) { 'Visible' } elseif ($opened) { 'Collapsed' } else { $find.ReplaceRow.Visibility }
     if ($Key) { $find.Anchor = @{ Key = $Key; Line = 0; Start = 0 } }
     if ($Text -and (-not $Replace -or -not $find.Query.Text)) { $find.Query.Text = $Text }
@@ -87,7 +89,8 @@ function Close-WtPlanFind {
     $key = if ($find.At -ge 0) { $find.Hits[$find.At].Key } elseif ($find.Anchor) { $find.Anchor.Key } else { '' }
     $find.Bar.Visibility = 'Collapsed'
     $find.Hits = @(); $find.At = -1; $find.Seen = $null
-    Set-WtPlanDocFound @() -1
+    Set-WtPlanFormFound @() -1
+    Invoke-WtPlanFindOn 'Toggle' $false
     if ($had) { Set-WtPlanCellFocus $key }
     $true
 }
@@ -100,7 +103,7 @@ function Reset-WtPlanFind {
     if (Invoke-WtPlanFindOn 'Plan') { Update-WtPlanFind } else { [void](Close-WtPlanFind) }
 }
 
-# 계획서가 바뀌었다(고침 · 실행 취소 · 다른 곳에서 바뀐 것): 한가할 때 다시 찾는다. 보던 자리가 그대로면 그 자리에 있는다
+# 계획서가 바뀌었다(고침, 실행 취소, 다른 곳에서 바뀐 것): 한가할 때 다시 찾는다. 보던 자리가 그대로면 그 자리에 있는다
 function Request-WtPlanFind {
     $find = $script:find
     if (-not (Test-WtPlanFindOpen) -or $find.Asked) { return }
@@ -119,7 +122,7 @@ function Complete-WtPlanFindTyping {
     try { Update-WtPlanFind -Here } catch { Show-WtError $_ '찾기' }
 }
 
-# 다시 찾는다. -Here: 시작 자리(찾던 자리 · 보던 칸)부터 첫 곳을 지금 자리로 하고 보인다. 아니면 지금 자리가 남아 있을 때만 지킨다
+# 다시 찾는다. -Here: 시작 자리(찾던 자리, 보던 칸)부터 첫 곳을 지금 자리로 하고 보인다. 아니면 지금 자리가 남아 있을 때만 지킨다
 function Update-WtPlanFind([switch]$Here) {
     $find = $script:find
     $plan = Invoke-WtPlanFindOn 'Plan'
@@ -154,17 +157,17 @@ function Get-WtPlanFindFrom($Plan, $Anchor) {
     0
 }
 
-# 개수 · 단추 · 문서의 표시를 지금 상태로. -Text: 개수 자리에 둘 글(「n개 바꿈」)
+# 개수, 단추, 본문의 표시를 지금 상태로. -Text: 개수 자리에 둘 글(「n개 바꿈」)
 function Show-WtPlanFind([string]$Problem = '', [string]$Text = '', [switch]$Scroll) {
     $find = $script:find
     $find.Total = $find.Hits.Count
     Set-WtFindBarError $find $Problem
     Update-WtFindBarButtons $find (Invoke-WtPlanFindOn 'Blocked')
     if (-not $Problem) {
-        $find.Count.Text = if (-not $find.Query.Text) { '' } elseif ($Text) { $Text } elseif (-not $find.Total) { '0개' } elseif ($find.At -ge 0) { "$($find.At + 1)/$($find.Total)" } else { "$($find.Total)개" }
+        $find.Count.Text = if (-not $find.Query.Text) { '' } elseif ($Text) { $Text } elseif (-not $find.Total) { '0개' } elseif ($find.At -ge 0) { "$($find.At + 1) / $($find.Total)" } else { "$($find.Total)개" }
     }
-    Set-WtPlanDocFound $find.Hits $find.At
-    if ($Scroll -and $find.At -ge 0) { Show-WtPlanFound $find.Hits[$find.At] }
+    Set-WtPlanFormFound $find.Hits $find.At
+    if ($Scroll -and $find.At -ge 0) { $hit = $find.Hits[$find.At]; [void](Show-WtPlanTarget $hit.Key -At @{ Line = $hit.Line; Offset = $hit.Start } -Look) }
 }
 
 # 다음(-Back이면 이전) 곳으로. 끝이면 처음으로 돌아간다
@@ -200,8 +203,8 @@ function Invoke-WtPlanReplace([switch]$All) {
             $result = Set-WtWorkplanText $plan @($find.Hits) $text -RegexMode:$regexMode
             $notice = "$($result.Changed)곳을 바꿨습니다."
             if ($result.Skipped) { $notice += " 자리표가 되거나 깨지는 $($result.Skipped)곳은 그대로 두었습니다." }
-            # 곧 다시 그릴 칸이라 표시는 먼저 거둔다(칸마다 두 번 그리지 않게)
-            Set-WtPlanDocFound @() -1 -Later
+            # 곧 다시 그릴 칸이라 표시는 먼저 거둔다
+            Set-WtPlanFormFound @() -1
             if ($result.Changed -or $result.Skipped) { Invoke-WtPlanFindOn 'Apply' $result, $notice }
             $find.At = -1; $find.Anchor = $null
             Update-WtPlanFind
@@ -225,7 +228,7 @@ function Invoke-WtPlanReplace([switch]$All) {
 }
 function Get-WtPlanFindInsert($Hit, [string]$Text, [bool]$RegexMode) { ($(if ($RegexMode) { $Hit.Match.Result($Text) } else { $Text })).Replace("`r`n", ' ') }
 
-# 막대의 키: Ctrl+F · Ctrl+H · F3 · Shift+F3 · Esc. 처리했으면 $true. -Text · -Key: 열 때 쓸 고른 글과 칸
+# 막대의 키: Ctrl+F, Ctrl+H, F3, Shift+F3, Esc. 처리했으면 $true. -Text, -Key: 열 때 쓸 고른 글과 칸
 function Invoke-WtPlanFindKey($Key, $Modifiers, [string]$Text = '', [string]$CellKey = '') {
     $none = $Modifiers -eq [System.Windows.Input.ModifierKeys]::None
     $shift = $Modifiers -eq [System.Windows.Input.ModifierKeys]::Shift
