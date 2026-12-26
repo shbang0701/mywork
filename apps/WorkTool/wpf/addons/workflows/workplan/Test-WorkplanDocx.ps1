@@ -16,7 +16,7 @@ param()
 $ErrorActionPreference = 'Stop'
 . (Join-Path (Split-Path (Split-Path (Split-Path $PSScriptRoot -Parent) -Parent) -Parent) 'tests/TestKit.ps1')
 Import-WtTestCore
-foreach ($file in 'WorkplanData', 'WorkplanDocx', 'WorkplanFormats') { Import-Module (Join-Path $PSScriptRoot "$file.psm1") -Force -DisableNameChecking }
+foreach ($file in 'WorkplanData', 'WorkplanDocx', 'WorkplanDocxTemplate', 'WorkplanFormats') { Import-Module (Join-Path $PSScriptRoot "$file.psm1") -Force -DisableNameChecking }
 
 $w = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main'
 function New-WtTestDocxStep([string]$Id, [string]$Phase, [string]$Title, [object[]]$Lines = @(), [string]$Time = '', [string]$Who = '작업 담당') {
@@ -25,16 +25,36 @@ function New-WtTestDocxStep([string]$Id, [string]$Phase, [string]$Title, [object
 # docx를 풀어 부분 이름 → 글. XML로도 읽는다
 function Open-WtTestDocx([byte[]]$Bytes) {
     $zip = [System.IO.Compression.ZipArchive]::new([System.IO.MemoryStream]::new($Bytes), [System.IO.Compression.ZipArchiveMode]::Read)
-    $parts = [ordered]@{}; $xml = @{}; $times = @{}
+    $parts = [ordered]@{}; $xml = @{}; $times = @{}; $raw = @{}
     foreach ($entry in $zip.Entries) {
-        $reader = [System.IO.StreamReader]::new($entry.Open(), [System.Text.UTF8Encoding]::new($false, $true))
+        $stream = $entry.Open()
+        $buffer = [IO.MemoryStream]::new()
+        try { $stream.CopyTo($buffer); $raw[$entry.FullName] = $buffer.ToArray() }
+        finally { $stream.Dispose(); $buffer.Dispose() }
+        $times[$entry.FullName] = $entry.LastWriteTime
+        if ($entry.FullName.EndsWith('.bin')) { continue }
+        $reader = [System.IO.StreamReader]::new([IO.MemoryStream]::new($raw[$entry.FullName]), [System.Text.UTF8Encoding]::new($false, $true))
         $parts[$entry.FullName] = $reader.ReadToEnd(); $reader.Dispose()
         $doc = [System.Xml.XmlDocument]::new(); $doc.PreserveWhitespace = $true; $doc.LoadXml($parts[$entry.FullName]); $xml[$entry.FullName] = $doc
-        $times[$entry.FullName] = $entry.LastWriteTime
     }
     $zip.Dispose()
     $ns = [System.Xml.XmlNamespaceManager]::new($xml['word/document.xml'].NameTable); $ns.AddNamespace('w', $w)
-    @{ Parts = $parts; Xml = $xml; Times = $times; Doc = $xml['word/document.xml']; Ns = $ns }
+    @{ Parts = $parts; Xml = $xml; Times = $times; Raw = $raw; Doc = $xml['word/document.xml']; Ns = $ns }
+}
+function New-WtTestTemplateBytes($Parts) {
+    $memory = [IO.MemoryStream]::new()
+    try {
+        $zip = [IO.Compression.ZipArchive]::new($memory, 'Create', $true)
+        try {
+            foreach ($name in $Parts.Keys) {
+                $data = $Parts[$name]
+                if ($data -is [string]) { $data = [Text.Encoding]::UTF8.GetBytes($data) }
+                $stream = $zip.CreateEntry($name).Open()
+                try { $stream.Write($data, 0, $data.Length) } finally { $stream.Dispose() }
+            }
+        } finally { $zip.Dispose() }
+        , $memory.ToArray()
+    } finally { $memory.Dispose() }
 }
 # 문단, 칸의 글. 탭은 [tab]
 function Get-WtTestDocxText($Node) {
@@ -278,4 +298,230 @@ Export-ModuleMember -Function Get-WtWorkplanFormat
     Assert-WtTest '용어 파일 손상 시 기본 용어로 복귀' ((Invoke-WtWorkplanFormatValidate $plan sample) -ceq '기본값')
     Set-Content -LiteralPath $samplePath -Value ($definition.Replace("Name='예제'","Name='수정된 예제'"))
     Assert-WtTest '파일 변경 자동 감지' (@(Get-WtWorkplanFormats)[1].Name -ceq '수정된 예제')
+
+    # 양식은 메모리에서 합성한다. 탐색과 읽기 대상만 임시 데이터 폴더에 쓴다.
+    $templatePlan = Copy-WtItem $plan
+    $templatePlan.title = "문서$([char]1) <A> & {작업일}"
+    $templatePlan.schedule.preDate = '2026-12-03'
+    $templatePlan.schedule.endDate = '2026-12-05'
+    $templatePlan.fields.version = 'V2.3'
+    $templatePlan.fields.reviewer = '검토 A'
+    $templatePlan.fields.purpose = "첫째`r`n  `n둘째"
+    $templatePlan.fields.risk = "{단계:b2c3} 확인`n복구"
+    $templatePlan.fields.notes = "`t"
+    $templatePlan.fields.env = '시험'
+    $templatePlan.fields.dept = '요청 A'
+    $templatePlan.fields.number = 'A-1'
+    $templatePlan.fields.prepare = '준비'
+    $templatePlan.people[1].name = '지원 B'
+    $templatePlan.people += @{ role='역할'; name=' ' }
+    $templatePlan.impacts = @(@{system='항목 A';detail='내용 A'},@{system=' ';detail=''},@{system='항목 B';detail='내용 B'})
+    $templatePlan.tests = @(@{item='확인 A';expected='정상'},@{item='확인 B';expected='일치'},@{item='';expected=' '},@{item='확인 C';expected='완료'})
+    $templatePlan.steps[0].who = "가, 나`n가"
+    $templatePlan.steps[1].who = ''
+    $templatePlan.steps += @(
+        (New-WtTestDocxStep 'd4e5' '사후' '결과 확인' @('본문 제외')),
+        (New-WtTestDocxStep 'e5f6' '사후' '마무리'))
+    $templatePlan.extra = @{
+        downtime='부분 중단'; downtimeText='5분'; location='현장'; locationText='A'; backup='보관'
+        requestNo='R-1'; contacts='연락 A'; custom=@(@{key=' 키 ';value='{작업일8}'},@{key='추 가';value='둘'})
+    }
+    $rPr = "<w:rPr><w:rFonts w:ascii='Arial'/><w:b/><w:i/><w:color w:val='123456'/><w:sz w:val='24'/><w:u w:val='single'/></w:rPr>"
+    $pPr = "<w:pPr><w:numPr><w:ilvl w:val='0'/><w:numId w:val='1'/></w:numPr><w:spacing w:after='30'/><w:ind w:left='360'/></w:pPr>"
+    $tblPr = "<w:tblPr><w:tblW w:w='5000' w:type='dxa'/><w:tblCellMar><w:left w:w='90' w:type='dxa'/></w:tblCellMar></w:tblPr>"
+    $shade = "<w:shd w:fill='EFEFEF'/>"
+    $protected = (@('drawing','pict','fldChar','instrText','tab','br') | ForEach-Object {
+        "<w:r><w:t>{{title}}</w:t><w:$_/></w:r>"
+    }) -join ''
+    $protected += '<w:r><w:t>{{tit</w:t></w:r><w:r><w:br/></w:r><w:r><w:t>le}}</w:t></w:r>'
+    $paragraph = { param($text) "<w:p><w:r><w:t>$text</w:t></w:r></w:p>" }
+    $repeat = { param($label,$tokens)
+        "<w:tbl>$tblPr<w:tr><w:tc><w:tcPr><w:vMerge w:val='restart'/>$shade</w:tcPr>$(& $paragraph $label)</w:tc>" +
+        "<w:tc><w:tcPr><w:vMerge/></w:tcPr><w:p/></w:tc><w:tc>$(& $paragraph $tokens)</w:tc></w:tr></w:tbl>"
+    }
+    $templateBody = @(
+        "<w:p><w:r>$rPr<w:t>앞 {{</w:t></w:r><w:r><w:t>title</w:t></w:r><w:r><w:t>}} 뒤 {{number}}</w:t></w:r></w:p>"
+        "<w:p>$protected</w:p>"
+        "<w:p>$pPr<w:r>$rPr<w:t>{{riskLines}}</w:t></w:r></w:p>"
+        & $paragraph '- {{purposeLines}}'
+        & $paragraph '1) {{postTaskLines}}'
+        & $paragraph '{{workTaskLines}}'
+        & $paragraph '담당 {{workWorkerLines}}'
+        & $paragraph '대상 {{workTargetLines}}'
+        & $paragraph '명단 {{peopleLines}}'
+        & $paragraph '{{externalImpactLines}}|{{notesLines}}'
+        & $paragraph '{{custom:키}}|{{custom:추가}}|{{custom:없는 값}}'
+        & $paragraph '{{status}}|{{reviewer}}|{{env}}|{{dept}}|{{prepare}}|{{criteria}}|{{deadline}}|{{notify}}|{{summary}}'
+        & $paragraph '{{downtime}}|{{location}}|{{backup}}|{{requestNo}}|{{contacts}}'
+        & $paragraph '{{schedule}}|{{scheduleDash}}|{{workDateRangeWeekday}}'
+        & $paragraph '{{startDate}}|{{endDate}}|{{preDate}}|{{startDateDot}}|{{endDateDot}}|{{preDateDot}}|{{preDateWeekday}}'
+        & $repeat '참여' '{{people.role}}|{{people.name}}|{{people.line}}'
+        & $repeat '영향' '{{impacts.system}}|{{impacts.detail}}'
+        & $repeat '검사' '{{tests.item}}|{{tests.expected}}'
+        & $repeat '단계' '{{steps.no}}|{{steps.phase}}|{{steps.time}}|{{steps.title}}|{{steps.who}}'
+        & $repeat '추가' '{{custom.key}}|{{custom.value}}'
+        '<w:tbl><w:tr><w:tc>'
+        & $paragraph '{{#pre}}'
+        & $paragraph '사전 대상 {{preTargetLines}}'
+        & $paragraph '사전 담당 {{preWorkerLines}}'
+        & $paragraph '사전 항목 {{preTaskLines}}'
+        & $paragraph '{{/pre}}'
+        '</w:tc></w:tr></w:tbl>'
+    ) -join "`r`n"
+    $parts = (Open-WtTestDocx $helper.BuildDocx($templateBody, 'Ver. {{versionNumber}}|{{today}}|{{author}}')).Parts
+    $parts['word/footer1.xml'] = "<w:ftr xmlns:w='$w'>$(& $paragraph '{{version}}|{{todayDot}}|{{createdDate}}')</w:ftr>"
+    $parts['word/header2.xml'] = "<w:hdr xmlns:w='$w'><w:p><w:r><w:drawing/></w:r></w:p></w:hdr>"
+    $parts['word/numbering.xml'] = "<w:numbering xmlns:w='$w'><w:abstractNum w:abstractNumId='0'><w:lvl w:ilvl='0'><w:numFmt w:val='decimal'/></w:lvl></w:abstractNum><w:num w:numId='1'><w:abstractNumId w:val='0'/></w:num></w:numbering>"
+    $parts['word/media/logo.bin'] = [byte[]](0,255,7,128,34,1,0,13,10)
+    $parts['customXml/item1.xml'] = '<item>{{title}}</item>'
+    $parts['docProps/core.xml'] = $parts['docProps/core.xml'].Replace('WorkTool','예제').Replace('</cp:coreProperties>', '<cp:revision>7</cp:revision></cp:coreProperties>')
+    $parts['[Content_Types].xml'] = $parts['[Content_Types].xml'].Replace('</Types>', '<Default Extension="bin" ContentType="application/octet-stream"/><Override PartName="/word/numbering.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.numbering+xml"/><Override PartName="/word/header2.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.header+xml"/></Types>')
+    $parts['word/_rels/document.xml.rels'] = $parts['word/_rels/document.xml.rels'].Replace('</Relationships>', '<Relationship Id="rId5" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/numbering" Target="numbering.xml"/></Relationships>')
+    $original = New-WtTestTemplateBytes $parts
+    $templatePath = Join-Path $folder '한글 양식.docx'
+    $otherPath = Join-Path $folder 'plain.docx'
+    [IO.File]::WriteAllBytes($templatePath, $original)
+    [IO.File]::WriteAllBytes($otherPath, $helper.BuildDocx((& $paragraph '별도 {{title}}'), '예제'))
+    [IO.File]::WriteAllBytes((Join-Path $folder '~$temp.docx'), $original)
+    [IO.File]::WriteAllBytes((Join-Path $folder 'broken.docx'), [byte[]](1,2,3))
+    [IO.File]::WriteAllBytes((Join-Path $folder 'missing.docx'), (New-WtTestTemplateBytes @{ 'word/styles.xml'='<root/>' }))
+    [IO.File]::WriteAllBytes((Join-Path $folder 'invalid.docx'), (New-WtTestTemplateBytes @{ 'word/document.xml'="<w:document xmlns:w='$w'>" }))
+    $found = @(Get-WtWorkplanFormats)
+    $tpl = $found | Where-Object Source -eq $templatePath
+    $plain = $found | Where-Object Source -eq $otherPath
+    $unusable = @($found | Where-Object { $_.Source -like '*.docx' -and $_.State -eq 'error' })
+    Assert-WtTest '양식 탐색과 잠금 파일 제외, 손상된 ZIP과 누락된 본문, 잘못된 XML 격리' (
+        $found.Count -eq 14 -and $tpl.State -ceq 'ok' -and $plain.State -ceq 'ok' -and $tpl.Id -cmatch '^tpl-[0-9a-f]{8}$' -and
+        $tpl.Id -cne $plain.Id -and $tpl.Name -ceq '한글 양식' -and $tpl.FileSuffix -ceq $tpl.Name -and $unusable.Count -eq 3 -and
+        !@($unusable | Where-Object { !$_.Error -or $_.Error.Contains($folder) }).Count -and
+        ($unusable.Error -join '|') -match 'DRM' -and ($unusable.Error -join '|') -match 'word/document.xml') ($found.Error -join ' / ')
+    $maps = @{
+        '*'=@{ none='비어 있음'; reviewerSuffix='공통'; '계획'='공통 상태' }
+        $tpl.Id=@{ reviewerSuffix='전용'; '계획'='예정' }
+        '한글 양식'=@{ reviewerSuffix='확인'; '내부 담당'='담당' }
+    }
+    Set-Content -LiteralPath $termsPath -Value (ConvertTo-Json $maps)
+    $entry = Get-WtWorkplanFormats -Refresh | Where-Object Source -eq $templatePath
+    $fileName = Get-WtWorkplanFileName $templatePlan $entry.Id
+    $built = ConvertTo-WtWorkplanFormatDocx $templatePlan $entry.Id
+    $result = Open-WtTestDocx $built
+    $different = Open-WtTestDocx (ConvertTo-WtWorkplanFormatDocx $templatePlan $plain.Id)
+    Assert-WtTest '양식별 원본 경로, 이름과 판 번호, 공통 용어보다 Id와 파일 이름을 우선' (
+        $entry.Id -ceq $tpl.Id -and $fileName.Name.EndsWith('_한글 양식_v1.docx') -and $fileName.N -eq 1 -and
+        $different.Doc.DocumentElement.InnerText -ceq '별도 문서 <A> & 2026-12-04' -and $entry.Terms.none -ceq '비어 있음' -and
+        $entry.Terms.reviewerSuffix -ceq '확인' -and $entry.Terms['계획'] -ceq '예정')
+
+    $filled = $result.Doc
+    $bodyText = $result.Parts['word/document.xml']
+    $originalParts = (Open-WtTestDocx $original).Raw
+    $changed = @(foreach ($key in $originalParts.Keys) {
+        if (![Linq.Enumerable]::SequenceEqual([byte[]]$originalParts[$key], [byte[]]$result.Raw[$key])) { $key }
+    })
+    Assert-WtTest '로고, 번호 서식, 스타일, 설정, 관계, 콘텐츠 형식과 치환하지 않은 모든 부분의 바이트 보존' (
+        $originalParts.Count -eq $result.Raw.Count -and
+        ($changed | Sort-Object) -join ',' -ceq 'docProps/core.xml,word/document.xml,word/footer1.xml,word/header1.xml' -and
+        $result.Xml['docProps/core.xml'].SelectSingleNode('/*/*[local-name()="creator"]').InnerText -ceq 'WorkTool' -and
+        $result.Xml['docProps/core.xml'].SelectSingleNode('/*/*[local-name()="lastModifiedBy"]').InnerText -ceq 'WorkTool' -and
+        $result.Xml['docProps/core.xml'].DocumentElement.revision -ceq '7') ($changed -join ',')
+    $repeatBytes = ConvertTo-WtWorkplanTemplateDocx -TemplatePath $templatePath -Plan $templatePlan -Terms $entry.Terms
+    Assert-WtTest '반복 출력 바이트 일치, 모든 ZIP 항목의 시각 고정과 원본 보존' (
+        $built -is [byte[]] -and $repeatBytes -is [byte[]] -and [Linq.Enumerable]::SequenceEqual($built, $repeatBytes) -and
+        [Linq.Enumerable]::SequenceEqual($original, [IO.File]::ReadAllBytes($templatePath)) -and
+        !@($result.Times.Values | Where-Object { $_.DateTime -ne [datetime]::new(1980,1,1) }).Count)
+    Assert-WtTest '머리글과 바닥글의 버전, 작성일과 작성자' (
+        (Get-WtTestDocxText $result.Xml['word/header1.xml']) -ceq 'Ver. 2.3|2026-11-28|작성 A' -and
+        (Get-WtTestDocxText $result.Xml['word/footer1.xml']) -ceq 'V2.3|2026.11.28|2026-11-28')
+    $paragraphs = $filled.SelectNodes('/w:document/w:body/w:p', $ns)
+    $content = @($paragraphs | ForEach-Object { Get-WtTestDocxText $_ })
+    $splitRuns = $paragraphs[0].SelectNodes('w:r/w:t', $ns)
+    Assert-WtTest '분할 자리표는 첫 런 서식과 앞뒤 글을 보존하고 비텍스트 런을 건너뛴다' (
+        $content[0] -ceq '앞 문서 <A> & 2026-12-04 뒤 A-1' -and $splitRuns[0].InnerText -ceq '앞 문서 <A> & 2026-12-04' -and
+        $splitRuns[1].InnerText -ceq '' -and $splitRuns[2].InnerText -ceq ' 뒤 A-1' -and $splitRuns[2].GetAttribute('xml:space') -ceq 'preserve' -and
+        $bodyText.Contains($protected) -and $bodyText.Contains($rPr)) ($content -join ' / ')
+    Assert-WtTest '번호 문단 복제, 들여쓰기와 글꼴 유지, 단계 제목만 출력' (
+        [regex]::Matches($bodyText, [regex]::Escape($pPr + '<w:r>' + $rPr)).Count -eq 2 -and
+        $content[2..8] -join '|' -ceq '서비스 정지 확인|복구|- 첫째|- 둘째|1) 결과 확인|2) 마무리|서비스 정지' -and
+        $bodyText -cnotmatch 'systemctl|df -h|본문 제외|한글 명령|\{단계:') ($content -join ',')
+    Assert-WtTest '작업 담당이 없으면 참여 명단으로 대체하고 대상과 명단, 기본 문구, 사용자 값을 채운다' (
+        $content[9..16] -join '|' -ceq '담당 (담당) 담당 B|담당 (협력업체) 지원 B|대상 SRV-01 / 장비|대상 SRV-02|명단 (담당) 담당 B|명단 (협력업체) 지원 B|비어 있음|비어 있음|20261204|둘|') ($content -join ' / ')
+    Assert-WtTest '계획서 칸, 용어 치환, 기타 정보, 날짜 및 자정을 지나는 일정' (
+        $content -ccontains '예정|검토 A 확인|시험|요청 A|준비|20:00까지|2026-12-04 (금)|전화|분기 패치' -and
+        $content -ccontains '부분 중단 5분|현장 A|보관|R-1|연락 A' -and
+        $content -ccontains '2026.12.04 18:00 ~ 2026.12.05 20:00|2026-12-04 18:00 ~ 2026-12-05 20:00|2026.12.04(금) ~ 2026.12.05(토)' -and
+        $content -ccontains '2026-12-04|2026-12-05|2026-12-03|2026.12.04|2026.12.05|2026.12.03|2026.12.03(목)') ($content -join ' / ')
+
+    $repeatTables = $filled.SelectNodes('/w:document/w:body/w:tbl', $ns)
+    $counts = @($repeatTables | ForEach-Object { $_.SelectNodes('w:tr', $ns).Count })
+    $mergeErrors = @(foreach ($table in $repeatTables[0..4]) {
+        $list = $table.SelectNodes('w:tr', $ns)
+        for ($i = 0; $i -lt $list.Count; $i++) {
+            $cell = $list[$i].SelectSingleNode('w:tc[1]', $ns)
+            $mark = $cell.SelectSingleNode('w:tcPr/w:vMerge', $ns)
+            if (!$mark -or !$cell.SelectSingleNode('w:tcPr/w:shd[@w:fill="EFEFEF"]', $ns) -or
+                !$list[$i].SelectSingleNode('w:tc[2]/w:tcPr/w:vMerge[not(@w:val)]', $ns)) { '모양' }
+            if ($i -eq 0) {
+                if ($mark.GetAttribute('val', $w) -cne 'restart' -or !$cell.InnerText) { '시작' }
+            } elseif ($mark.HasAttribute('val', $w) -or $cell.SelectNodes('w:p', $ns).Count -ne 1 -or
+                $cell.SelectSingleNode('w:p/*', $ns) -or $cell.InnerText) { '연결' }
+        }
+    })
+    Assert-WtTest '다섯 표에서 유효 행 수만큼 복제하고 병합 시작과 연결, 폭, 여백과 음영 보존' (
+        $counts -join ',' -ceq '2,2,3,5,2,1' -and !$mergeErrors.Count -and $bodyText.Contains($tblPr) -and
+        !$filled.SelectSingleNode('//w:tc[not(w:p)]', $ns)) "$($counts -join ',') $($mergeErrors -join ',')"
+    Assert-WtTest '참여, 영향, 검사, 단계와 사용자 항목의 각 행 값이 맞는다' (
+        (Get-WtTestDocxTable $result 0)[0][2] -ceq '담당|담당 B|(담당) 담당 B' -and
+        (Get-WtTestDocxTable $result 1)[1][2] -ceq '항목 B|내용 B' -and
+        (Get-WtTestDocxTable $result 2)[2][2] -ceq '확인 C|완료' -and
+        (Get-WtTestDocxTable $result 3)[1][2] -ceq '2|작업||서비스 정지|' -and
+        (Get-WtTestDocxTable $result 4)[1][2] -ceq '추 가|둘')
+    Assert-WtTest '사전 구간은 표식 문단만 제거하고 쉼표와 줄바꿈으로 나눈 작업자를 한 번씩 표시' (
+        (Get-WtTestDocxTable $result 5)[0][0] -ceq "사전 대상 SRV-01 / 장비`n사전 대상 SRV-02`n사전 담당 가`n사전 담당 나`n사전 항목 설정 백업")
+
+    $minimal = New-WtWorkplan -At '2026-11-28T09:00:00+09:00'
+    $minimal.schedule.startDate = '2026-12-04'
+    $minimal.schedule.startTime = '10:00'
+    $without = Open-WtTestDocx (ConvertTo-WtWorkplanTemplateDocx $templatePath $minimal)
+    $withoutText = $without.Doc.DocumentElement.InnerText
+    Assert-WtTest '사전 구간과 빈 행의 자리표를 지워도 셀과 빈 문단이 남고, 당일 일정과 기본 문구를 쓴다' (
+        $withoutText -cnotmatch '사전 대상|사전 담당|사전 항목|\{\{[#/]pre\}\}|\{\{people\.|\{\{steps\.|\{\{custom:|\{\{purposeLines\}\}' -and
+        $withoutText.Contains('2026.12.04 10:00|2026-12-04 10:00|2026.12.04(금)') -and $withoutText.Contains('없음|없음') -and
+        !$without.Doc.SelectSingleNode('//w:tc[not(w:p)]', $ns) -and $without.Doc.SelectNodes('//w:tr', $ns).Count -eq 6 -and
+        $without.Doc.SelectNodes('//w:tbl[6]/w:tr/w:tc/w:p[not(*)]', $ns).Count -eq 1) $withoutText
+    [IO.File]::WriteAllBytes($otherPath, [byte[]](4,5))
+    Assert-WtTest '강제 갱신 없이 docx 변경 감지, 나머지 양식 보존' (
+        (Get-WtWorkplanFormats | Where-Object Source -eq $otherPath).State -ceq 'error' -and
+        (Get-WtWorkplanFormats | Where-Object Source -eq $templatePath).State -ceq 'ok')
+
+    # 인코딩과 접두사가 다른 문서도 원래 태그 안의 값만 바꾼다. 중첩 표는 안쪽 행만 반복한다.
+    $nested = @"
+<?xml version='1.0' encoding='utf-16'?>
+<x:document xmlns:x='$w'><x:body>
+<x:p><x:r><x:t xml:space='preserve'> {{title}} </x:t><x:t>{{target}}</x:t></x:r></x:p>
+<x:tbl><x:tr><x:tc><x:tbl><x:tr><x:tc><x:p><x:r><x:t>{{peo</x:t></x:r><x:r><x:t>ple.name}}</x:t></x:r></x:p></x:tc></x:tr></x:tbl></x:tc>
+<x:tc><x:p><x:r><x:t>{{#pre}}사전 {{preDate}}{{/pre}}</x:t></x:r></x:p></x:tc></x:tr></x:tbl>
+</x:body></x:document>
+"@
+    $unicode = [Text.Encoding]::Unicode
+    $encoded = [byte[]]($unicode.GetPreamble() + $unicode.GetBytes($nested))
+    $edgePath = Join-Path $folder 'nested.docx'
+    [IO.File]::WriteAllBytes($edgePath, (New-WtTestTemplateBytes @{ 'word/document.xml'=$encoded }))
+    $edge = Copy-WtItem $templatePlan
+    $edge.title = '{{author}}'
+    $edge.fields.target = "가`r`n나`t다"
+    $edge.steps = @()
+    $nestedResult = Open-WtTestDocx (ConvertTo-WtWorkplanTemplateDocx $edgePath $edge)
+    $nestedText = $nestedResult.Parts['word/document.xml']
+    Assert-WtTest 'UTF-16과 XML 접두사, 공백, 줄바꿈과 탭을 보존하고 입력값은 재치환하지 않는다' (
+        $nestedResult.Raw['word/document.xml'][0] -eq 255 -and $nestedResult.Raw['word/document.xml'][1] -eq 254 -and
+        $nestedText.Contains("<x:t xml:space='preserve'> {{author}} </x:t><x:t>가</x:t><x:br/><x:t>나</x:t><x:tab/><x:t>다</x:t>"))
+    Assert-WtTest '중첩 표의 분할 행 토큰은 안쪽만 복제하고 사전 일자만 있어도 블록 유지' (
+        $nestedResult.Doc.SelectNodes('//w:body/w:tbl/w:tr', $ns).Count -eq 1 -and
+        $nestedResult.Doc.SelectNodes('//w:tc/w:tbl/w:tr', $ns).Count -eq 2 -and
+        !$nestedResult.Doc.SelectSingleNode('//w:tc[not(w:p)]', $ns) -and
+        (Get-WtTestDocxText $nestedResult.Doc.SelectSingleNode('//w:body/w:tbl', $ns)) -ceq '담당 B지원 B사전 2026-12-03') $nestedText
+    $edge.schedule.preDate = $null
+    $edge.steps = @((New-WtTestDocxStep 'a1b2' '사전' '사전 항목'))
+    $onlyStep = Open-WtTestDocx (ConvertTo-WtWorkplanTemplateDocx $edgePath $edge)
+    Assert-WtTest '사전 단계만 있어도 블록 유지, 날짜가 없을 때 표식만 지운다' (
+        (Get-WtTestDocxText $onlyStep.Doc.SelectSingleNode('//w:body/w:tbl/w:tr/w:tc[2]', $ns)) -ceq '사전 ')
 } finally { Remove-WtTestData $test }

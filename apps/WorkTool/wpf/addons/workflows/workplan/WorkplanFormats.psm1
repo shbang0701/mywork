@@ -45,9 +45,34 @@ function Import-WtWorkplanFormat($File) {
     $format
 }
 
+function New-WtWorkplanTemplateFormat($File, $Known) {
+    $path = $File.FullName
+    $check = Test-WtWorkplanDocxTemplate -Path $path
+    if (!$check.Ok) { throw $check.Error }
+    $name = [IO.Path]::GetFileNameWithoutExtension($path)
+    $suffix = $name -replace '[<>:"/\\|?*\x00-\x1F]', ''
+    if ([string]::IsNullOrWhiteSpace($suffix)) { throw '확장자 앞에 양식 이름을 입력하세요.' }
+    # 경로가 바뀌어도 같은 이름이면 같은 Id다. 앞 8자리가 겹치면 더 길게 쓴다.
+    $hash = [Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($name))
+    $hex = [Convert]::ToHexString($hash).ToLowerInvariant()
+    for ($length = 8; $length -le $hex.Length; $length += 4) {
+        $id = 'tpl-' + $hex.Substring(0, $length)
+        if (!$Known.ContainsKey($id)) { break }
+    }
+    $convert = Get-Command ConvertTo-WtWorkplanTemplateDocx -CommandType Function
+    @{
+        Id=$id; Name=$name; FileSuffix=$suffix; Terms=@{}
+        Render={
+            param($PlanCopy, $Helper, $MergedTerms)
+            & $convert -TemplatePath $path -Plan $PlanCopy -Terms $MergedTerms
+        }.GetNewClosure()
+    }
+}
+
 function New-WtWorkplanFormatEntry($Definition, [string]$Source, $Overrides) {
     $terms = @{}
-    foreach ($map in $Definition.Terms, $Overrides['*'], $Overrides[$Definition.Id]) {
+    $byName = if ([IO.Path]::GetExtension($Source) -ieq '.docx') { $Overrides[$Definition.Name] }
+    foreach ($map in $Definition.Terms, $Overrides['*'], $Overrides[$Definition.Id], $byName) {
         if (!$map) { continue }
         $keys = if ($map -is [Collections.IDictionary]) { $map.psbase.Keys } else { $map.PSObject.Properties.Name }
         foreach ($key in $keys) {
@@ -76,7 +101,10 @@ function Get-WtWorkplanFormats([switch]$Refresh) {
     try {
         $folder = Get-WtWorkplanFormatFolder
         $dir = [IO.DirectoryInfo]::new($folder)
-        $files = @(if ($dir.Exists) { $dir.GetFiles('*.psm1') | Sort-Object Name })
+        $files = @(if ($dir.Exists) {
+            $dir.GetFiles('*.psm1') | Sort-Object Name
+            $dir.GetFiles('*.docx') | Where-Object { !$_.Name.StartsWith('~$') } | Sort-Object Name
+        })
         $termsFile = [IO.FileInfo]::new((Join-Path $folder 'terms.json'))
         $stamp = @(
             $folder
@@ -107,7 +135,9 @@ function Get-WtWorkplanFormats([switch]$Refresh) {
         if ($problem) { $problem }
         foreach ($file in $files) {
             try {
-                $definition = Import-WtWorkplanFormat $file
+                $definition = if ($file.Extension -ieq '.docx') {
+                    New-WtWorkplanTemplateFormat $file $known
+                } else { Import-WtWorkplanFormat $file }
                 if ($known.ContainsKey($definition.Id)) { throw "이미 등록된 양식 Id입니다. ($($definition.Id))" }
                 New-WtWorkplanFormatEntry $definition $file.FullName $overrides
                 $known[$definition.Id] = $true
