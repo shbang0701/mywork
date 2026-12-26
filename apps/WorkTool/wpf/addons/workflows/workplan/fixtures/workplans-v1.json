@@ -1,0 +1,68 @@
+{
+  "schema": 1,
+  "saved": "2026-11-29T09:00:00+09:00",
+  "items": [
+    {
+      "id": "a1b2c3d4e5f6",
+      "created": "2026-11-27T09:00:00+09:00",
+      "updated": "2026-11-29T09:00:00+09:00",
+      "rev": 2,
+      "deleted": null,
+      "title": "장비 정기 점검",
+      "date": "2026-12-04",
+      "fields": {
+        "time": "{작업일} ({요일}) 18:00",
+        "target": "SRV-01\n10.0.0.10",
+        "author": "홍길동",
+        "owner": "홍길동",
+        "vendor": "",
+        "dept": "[   ]",
+        "kind": "정기",
+        "kindText": "",
+        "number": "[   ]",
+        "version": "v1.0",
+        "reason": "정기 점검",
+        "impact": "[   ]",
+        "prepare": "{단계:3f9a} 확인",
+        "criteria": "[   ]",
+        "procedure": "[   ]",
+        "notify": "[   ]",
+        "deadline": "[   ]"
+      },
+      "steps": [
+        {
+          "id": "3f9a",
+          "phase": "사전",
+          "time": "18:00",
+          "title": "증적 확인",
+          "lines": [
+            { "text": "awk '{print $1}'" },
+            { "text": "echo 점검", "command": true },
+            { "text": "ping 10.0.0.10", "command": false }
+          ],
+          "who": "홍길동"
+        },
+        {
+          "id": "4b2c",
+          "phase": "작업",
+          "time": "{작업월일}",
+          "title": "{단계:3f9a} 확인",
+          "lines": [{ "text": "{현장}" }],
+          "who": ""
+        },
+        {
+          "id": "c3d4",
+          "phase": "사후",
+          "time": "",
+          "title": "종료 확인",
+          "lines": [],
+          "who": ""
+        }
+      ],
+      "copiedFrom": null,
+      "allowed": [],
+      "builds": [{ "at": "2026-11-29T09:00:00+09:00", "path": "작업계획서_장비_정기_점검_20261204_v2.docx", "n": 2 }]
+    },
+    { "id": "b1b2c3d4e5f6", "deleted": "2026-11-27T09:00:00+09:00" }
+  ]
+}

@@ -1,0 +1,33 @@
+{
+  "schema": 1,
+  "kind": "os",
+  "updated": "2026-12-21",
+  "items": [
+    { "id": "os-rhel6", "family": "Linux", "profile": "rhel", "vendor": "Red Hat", "name": "RHEL 6.10", "defaultArch": "x86_64", "refEoS": "2020-11-30", "refEoSL": "2024-06-30" },
+    { "id": "os-rhel7", "family": "Linux", "profile": "rhel", "vendor": "Red Hat", "name": "RHEL 7.9", "defaultArch": "x86_64", "refEoS": "2024-06-30", "refEoSL": "2029-05-31" },
+    { "id": "os-rhel8", "family": "Linux", "profile": "rhel", "vendor": "Red Hat", "name": "RHEL 8.10", "defaultArch": "x86_64", "refEoS": "2029-05-31", "refEoSL": "2033-05-31" },
+    { "id": "os-rhel9", "family": "Linux", "profile": "rhel", "vendor": "Red Hat", "name": "RHEL 9 (9.x)", "defaultArch": "x86_64", "refEoS": "2032-05-31", "refEoSL": "2036-05-31" },
+    { "id": "os-rhel94", "family": "Linux", "profile": "rhel", "vendor": "Red Hat", "name": "RHEL 9.4 (EUS)", "defaultArch": "x86_64", "refEoS": "2026-04-30", "refEoSL": "2028-04-30" },
+    { "id": "os-rhel96", "family": "Linux", "profile": "rhel", "vendor": "Red Hat", "name": "RHEL 9.6 (EUS)", "defaultArch": "x86_64", "refEoS": "2027-05-31", "refEoSL": "2029-05-31" },
+    { "id": "os-rhel98", "family": "Linux", "profile": "rhel", "vendor": "Red Hat", "name": "RHEL 9.8 (EUS)", "defaultArch": "x86_64", "refEoS": "2028-05-31", "refEoSL": "2030-05-31" },
+    { "id": "os-rocky8", "family": "Linux", "profile": "rhel", "vendor": "Rocky Linux Project", "name": "Rocky Linux 8.10", "defaultArch": "x86_64", "refEoS": "2024-05-31", "refEoSL": "2029-05-31" },
+    { "id": "os-rocky9", "family": "Linux", "profile": "rhel", "vendor": "Rocky Linux Project", "name": "Rocky Linux 9", "defaultArch": "x86_64", "refEoS": "2027-05-31", "refEoSL": "2032-05-31" },
+    { "id": "os-ubuntu2004", "family": "Linux", "profile": "debian", "vendor": "Canonical", "name": "Ubuntu 20.04 LTS", "defaultArch": "x86_64", "refEoS": "2025-05-31", "refEoSL": "2030-05-31" },
+    { "id": "os-ubuntu2204", "family": "Linux", "profile": "debian", "vendor": "Canonical", "name": "Ubuntu 22.04 LTS", "defaultArch": "x86_64", "refEoS": "2027-05-31", "refEoSL": "2032-05-31" },
+    { "id": "os-ubuntu2404", "family": "Linux", "profile": "debian", "vendor": "Canonical", "name": "Ubuntu 24.04 LTS", "defaultArch": "x86_64", "refEoS": "2029-05-31", "refEoSL": "2034-05-31" },
+    { "id": "os-sles15", "family": "Linux", "profile": "suse", "vendor": "SUSE", "name": "SLES 15 SP7", "defaultArch": "x86_64", "refEoS": "2031-07-31", "refEoSL": "2034-07-31" },
+    { "id": "os-hpux1131", "family": "UNIX", "profile": "hpux", "vendor": "HPE", "name": "HP-UX 11i v3 (B.11.31)", "defaultArch": "ia64", "refEoS": "2025-12-31", "refEoSL": "2028-12-31" },
+    { "id": "os-onefs9", "family": "Storage", "profile": "onefs", "vendor": "Dell Technologies", "name": "PowerScale OneFS 9.13.1 LTS", "defaultArch": "x86_64", "refEoS": "2028-04-30", "refEoSL": "" },
+    { "id": "os-win2012r2", "family": "Windows", "profile": "windows", "vendor": "Microsoft", "name": "Windows Server 2012 R2 Standard", "defaultArch": "x86_64", "refEoS": "2018-10-09", "refEoSL": "2023-10-10" },
+    { "id": "os-win2016", "family": "Windows", "profile": "windows", "vendor": "Microsoft", "name": "Windows Server 2016 Standard", "defaultArch": "x86_64", "refEoS": "2022-01-11", "refEoSL": "2027-01-12" },
+    { "id": "os-win2019", "family": "Windows", "profile": "windows", "vendor": "Microsoft", "name": "Windows Server 2019 Standard", "defaultArch": "x86_64", "refEoS": "2024-01-09", "refEoSL": "2029-01-09" },
+    { "id": "os-win2022", "family": "Windows", "profile": "windows", "vendor": "Microsoft", "name": "Windows Server 2022 Standard", "defaultArch": "x86_64", "refEoS": "2026-10-13", "refEoSL": "2031-10-14" },
+    { "id": "os-win2025", "family": "Windows", "profile": "windows", "vendor": "Microsoft", "name": "Windows Server 2025 Standard", "defaultArch": "x86_64", "refEoS": "2029-11-13", "refEoSL": "2034-11-14" },
+    { "id": "os-win10-ltsc1809", "family": "Windows", "profile": "windows", "vendor": "Microsoft", "name": "Windows 10 Enterprise LTSC 2019 (1809)", "defaultArch": "x86_64", "refEoS": "2024-01-09", "refEoSL": "2029-01-09" },
+    { "id": "os-win10-20h2", "family": "Windows", "profile": "windows", "vendor": "Microsoft", "name": "Windows 10 20H2", "defaultArch": "x86_64", "refEoS": "2023-05-09", "refEoSL": "" },
+    { "id": "os-esxi67", "family": "Hypervisor", "profile": "esxi", "vendor": "VMware by Broadcom", "name": "VMware ESXi 6.7", "defaultArch": "x86_64", "refEoS": "2022-10-15", "refEoSL": "2023-11-15" },
+    { "id": "os-esxi70", "family": "Hypervisor", "profile": "esxi", "vendor": "VMware by Broadcom", "name": "VMware ESXi 7.0", "defaultArch": "x86_64", "refEoS": "2025-10-02", "refEoSL": "2027-04-02" },
+    { "id": "os-esxi80", "family": "Hypervisor", "profile": "esxi", "vendor": "VMware by Broadcom", "name": "VMware ESXi 8.0", "defaultArch": "x86_64", "refEoS": "2027-10-11", "refEoSL": "2029-10-11" },
+    { "id": "os-citrix82", "family": "Hypervisor", "profile": "rhel", "vendor": "Citrix (Cloud Software Group)", "name": "Citrix Hypervisor 8.2 LTSR CU1 (8.2.1)", "defaultArch": "x86_64", "refEoS": "2025-06-25", "refEoSL": "2025-06-25" }
+  ]
+}

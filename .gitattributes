@@ -1,0 +1,2 @@
+apps/WorkTool/dist/wpf/*.ps1 text eol=lf
+apps/WorkTool/dist/wpf/**/*.psm1 text eol=lf

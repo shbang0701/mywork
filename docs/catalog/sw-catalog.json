@@ -1,0 +1,24 @@
+{
+  "schema": 1,
+  "kind": "sw",
+  "updated": "2026-12-21",
+  "items": [
+    { "id": "sw-hiware", "cat": "보안", "vendor": "넷앤드", "name": "HIWARE Agent", "defaultPort": "", "pkgKeys": ["hiware", "hwsagent", "netand"] },
+    { "id": "sw-ontune", "cat": "모니터링", "vendor": "팀스톤", "name": "ontune Agent", "defaultPort": "20001", "pkgKeys": ["ontune", "teemstone"] },
+    { "id": "sw-v3", "cat": "백신", "vendor": "안랩", "name": "V3 Net for Linux / Windows", "defaultPort": "", "pkgKeys": ["v3net", "ahnlab", "V3 Net"] },
+    { "id": "sw-netbackup", "cat": "백업", "vendor": "Veritas", "name": "NetBackup Client", "defaultPort": "1556", "pkgKeys": ["VRTSnbclt", "VRTSpbx", "netbackup"] },
+    { "id": "sw-httpd", "cat": "WEB", "vendor": "Apache", "name": "Apache HTTP Server", "defaultPort": "80, 443", "pkgKeys": ["httpd", "apache2", "Apache HTTP Server"] },
+    { "id": "sw-nginx", "cat": "WEB", "vendor": "F5 / Nginx", "name": "Nginx", "defaultPort": "80, 443", "pkgKeys": ["nginx"] },
+    { "id": "sw-webtob", "cat": "WEB", "vendor": "티맥스소프트", "name": "WebtoB", "defaultPort": "80, 443", "pkgKeys": ["webtob"] },
+    { "id": "sw-tomcat", "cat": "WAS", "vendor": "Apache", "name": "Apache Tomcat", "defaultPort": "8080", "pkgKeys": ["tomcat", "Apache Tomcat"] },
+    { "id": "sw-jeus", "cat": "WAS", "vendor": "티맥스소프트", "name": "JEUS", "defaultPort": "8088", "pkgKeys": ["jeus"] },
+    { "id": "sw-postgres", "cat": "DB", "vendor": "PostgreSQL", "name": "PostgreSQL", "defaultPort": "5432", "pkgKeys": ["postgresql-server", "postgresql", "PostgreSQL"] },
+    { "id": "sw-mariadb", "cat": "DB", "vendor": "MariaDB", "name": "MariaDB", "defaultPort": "3306", "pkgKeys": ["mariadb-server", "MariaDB-server", "MariaDB"] },
+    { "id": "sw-oracle", "cat": "DB", "vendor": "Oracle", "name": "Oracle Database", "defaultPort": "1521", "pkgKeys": ["oracle-database", "Oracle Database"] },
+    { "id": "sw-openjdk", "cat": "런타임", "vendor": "OpenJDK", "name": "OpenJDK", "defaultPort": "", "pkgKeys": ["java-1.8.0-openjdk", "java-11-openjdk", "java-17-openjdk", "java-21-openjdk", "openjdk-", "OpenJDK"] },
+    { "id": "sw-docker", "cat": "컨테이너", "vendor": "Docker", "name": "Docker Engine", "defaultPort": "", "pkgKeys": ["docker-ce", "docker.io"] },
+    { "id": "sw-cuda", "cat": "GPU", "vendor": "NVIDIA", "name": "NVIDIA CUDA Toolkit", "defaultPort": "", "pkgKeys": ["cuda-toolkit", "cuda-runtime"] },
+    { "id": "sw-nvdriver", "cat": "GPU", "vendor": "NVIDIA", "name": "NVIDIA GPU Driver", "defaultPort": "", "pkgKeys": ["nvidia-driver", "nvidia-dkms"] },
+    { "id": "sw-slurm", "cat": "HPC", "vendor": "SchedMD", "name": "Slurm Workload Manager", "defaultPort": "6817, 6818", "pkgKeys": ["slurm", "slurmd"] }
+  ]
+}
